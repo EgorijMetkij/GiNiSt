@@ -156,6 +156,10 @@ def main():
         return cmd_log()
     elif cmd == "bisect":
         return cmd_bisect()
+    elif cmd == "test":  # GINIST_SELFTEST_V1
+        res = _run([sys.executable, str(ROOT / "core" / "selftest.py")] + sys.argv[2:])
+        sys.stdout.write(res.stdout); sys.stderr.write(res.stderr)
+        return res.returncode
     else:
         print(f"Неизвестная команда: {cmd}. Используйте 'sys help'.")
         return 1
