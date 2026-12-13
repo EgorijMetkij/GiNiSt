@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+import os
+import sys
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+ROOT = Path.home() / "ginist"
+AGENT = ROOT / "core" / "agent.py"
+
+def _run(cmd, cwd=ROOT, check=False):
+    return subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True, check=check)
+
+def _stty_sane():
+    os.system("stty sane 2>/dev/null || true")
+    os.write(1, b"\033[?6l\033[r\033[?25h")
+
+def cmd_build():
+    res = _run([sys.executable, str(AGENT), "--check"])
+    if res.returncode != 0:
+        print(f"[BUILD FAILED]:\n{res.stderr or res.stdout}")
+        return 1
+    _run(["git", "tag", "-f", "build-ok"])
+    print("[BUILD OK]: Профиль проверен, метка build-ok обновлена.")
+    return 0
+
+def cmd_verify():
+    if cmd_build() != 0:
+        print("[VERIFY ABORTED]: Сборка не прошла проверку.")
+        return 1
+    has_stable = _run(["git", "rev-parse", "--verify", "stable"]).returncode == 0
+    if has_stable:
+        _run(["git", "tag", "-f", "stable-prev", "stable"])
+    _run(["git", "tag", "-f", "stable"])
+    cur_hash = _run(["git", "rev-parse", "--short", "HEAD"]).stdout.strip()
+    print(f"[VERIFY OK]: Коммит {cur_hash} закреплён как эталон 'stable' (предыдущий сохранен в 'stable-prev').")
+    return 0
+
+def cmd_rollback():
+    cur_hash = _run(["git", "rev-parse", "HEAD"]).stdout.strip()
+    stable_res = _run(["git", "rev-parse", "stable"])
+    prev_res = _run(["git", "rev-parse", "stable-prev"])
+    target = None
+
+    if stable_res.returncode == 0 and stable_res.stdout.strip() != cur_hash:
+        target = "stable"
+    elif prev_res.returncode == 0 and prev_res.stdout.strip() != cur_hash:
+        target = "stable-prev"
+    else:
+        target = "HEAD~1"
+
+    res = _run(["git", "reset", "--hard", target])
+    _stty_sane()
+    if res.returncode == 0:
+        new_hash = _run(["git", "rev-parse", "--short", "HEAD"]).stdout.strip()
+        print(f"[ROLLBACK OK]: Система откачена на {target} ({new_hash}).")
+        return 0
+    print(f"[ROLLBACK ERROR]: {res.stderr}")
+    return 1
+
+def cmd_branch(name: str):
+    if not name:
+        print("Укажите имя ветки: sys branch <name>")
+        return 1
+    res = _run(["git", "checkout", "-b", name])
+    if res.returncode != 0:
+        res = _run(["git", "checkout", name])
+    print((res.stdout or res.stderr).strip())
+    return res.returncode
+
+def cmd_commit(msg: str):
+    if not msg:
+        msg = "chore: update"
+    _run(["git", "add", "-A"])
+    res = _run(["git", "commit", "-m", msg])
+    if res.returncode != 0:
+        out = (res.stdout or res.stderr).strip()
+        if "nothing to commit" in out:
+            print("[COMMIT]: Нет новых изменений.")
+            return 0
+        print(f"[COMMIT ERROR]: {out}")
+        return 1
+    if cmd_build() != 0:
+        print("[AUTO-ROLLBACK]: Коммит сломал проверку, откатываю...")
+        _run(["git", "reset", "--hard", "HEAD~1"])
+        return 1
+    cur_hash = _run(["git", "rev-parse", "--short", "HEAD"]).stdout.strip()
+    print(f"[COMMIT OK]: {cur_hash} — {msg}")
+    return 0
+
+def cmd_log():
+    res = _run(["git", "--no-pager", "log", "--graph", "--decorate", "--oneline", "-n", "15"])
+    print((res.stdout or res.stderr).strip())
+    return 0
+
+def cmd_bisect():
+    print("[BISECT]: Запуск автоматического бинарного поиска сбоя...")
+    res = _run(["git", "--no-pager", "log", "--oneline", "-n", "10"])
+    commits = [line.split()[0] for line in res.stdout.strip().splitlines() if line.strip()]
+    for h in commits:
+        chk = subprocess.run(
+            f"git show {h}:core/agent.py | python3 -m py_compile -",
+            shell=True, cwd=str(ROOT), capture_output=True, text=True
+        )
+        status = "OK" if chk.returncode == 0 else "BROKEN"
+        print(f"  {h} -> {status}")
+    return 0
+
+def cmd_run():
+    if cmd_build() != 0:
+        print("[GUARD]: Обнаружена поломка перед запуском! Выполняю авто-откат...")
+        cmd_rollback()
+    if shutil.which("termux-wake-lock"):
+        subprocess.run(["termux-wake-lock"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        proc = subprocess.run([sys.executable, str(AGENT)])
+        return proc.returncode
+    finally:
+        _stty_sane()
+        if shutil.which("termux-wake-unlock"):
+            subprocess.run(["termux-wake-unlock"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+def cmd_help():
+    print(
+        "GiNiSt CLI Супервизор (sys):\n"
+        "  sys run            — проверка сборки, wake-lock и запуск агента\n"
+        "  sys build          — проверка целостности модулей (ставит тег build-ok)\n"
+        "  sys verify         — закрепить текущий коммит как эталон 'stable'\n"
+        "  sys rollback       — откат на 'stable' (или 'stable-prev' / HEAD~1)\n"
+        "  sys branch <имя>   — создать/переключить ветку перед патчем\n"
+        "  sys commit \"текст\" — коммит с авто-проверкой и откатом при сбое\n"
+        "  sys log            — граф эволюции и тегов репозитория\n"
+        "  sys bisect         — поиск сломанного коммита"
+    )
+    return 0
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0] in ("help", "-h", "--help"):
+        return cmd_help()
+    cmd = args[0]
+    if cmd == "run":
+        return cmd_run()
+    elif cmd == "build":
+        return cmd_build()
+    elif cmd == "verify":
+        return cmd_verify()
+    elif cmd == "rollback":
+        return cmd_rollback()
+    elif cmd == "branch":
+        return cmd_branch(args[1] if len(args) > 1 else "")
+    elif cmd == "commit":
+        return cmd_commit(" ".join(args[1:]) if len(args) > 1 else "")
+    elif cmd == "log":
+        return cmd_log()
+    elif cmd == "bisect":
+        return cmd_bisect()
+    else:
+        print(f"Неизвестная команда: {cmd}. Используйте 'sys help'.")
+        return 1
+
+if __name__ == "__main__":
+    sys.exit(main())
+
