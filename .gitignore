@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+*.log
+
+.env
+*.db
+*.db-*
+*.wav
+*.bin
+__pycache__/
+*.pyc
+.ginist_state/
