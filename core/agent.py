@@ -1826,6 +1826,15 @@ def _render_chat_bubble(console, text: str, is_user: bool = False, title_label: 
         )
         console.print(Align.left(pnl))
 
+# GINIST_TOOL_ROUTER_V2
+try:
+    from core import tool_router as _tool_router
+except Exception:
+    import tool_router as _tool_router
+_ginist_parse_json_v1 = _tool_router._ginist_parse_json_v1
+_ginist_weather_lookup_v1 = _tool_router._ginist_weather_lookup_v1
+_ginist_rates_lookup_v1 = _tool_router._ginist_rates_lookup_v1
+
 class GiNiStAgent:
     def __init__(self):
         self.env = detect_environment()
@@ -2179,7 +2188,16 @@ class GiNiStAgent:
             print("GiNiSt и все фоновые сервисы остановлены.")
         os._exit(0)
 
+    def _classify_tool_intent_v1(self, text):
+        return _tool_router.classify(self, text)
+
+    def _route_tool_v1(self, text):
+        return _tool_router.route(self, text)
+
     def handle_query(self, text: str, file_path: str = "") -> str:
+        _tool_ans = self._route_tool_v1(text)
+        if _tool_ans:
+            return _tool_ans
         _h2_res = handle_h2_command(text)
         if _h2_res is not None:
             return _h2_res

@@ -786,3 +786,6 @@ class ThinkingSpinner:
             os.write(1, seq.encode("utf-8", errors="ignore"))
         except Exception:
             pass
+
+# GINIST_MUTE_ALIAS_V1
+_ginist_toggle_audio_mute_v5 = _ginist_toggle_audio_mute_v10
