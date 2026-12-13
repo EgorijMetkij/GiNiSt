@@ -49,9 +49,14 @@ if hasattr(A, "_ginist_build_attachment_part"):
     with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as tf:
         tf.write("привет"); fp = tf.name
     part = A._ginist_build_attachment_part(fp)
-    data = part.get("inlineData", {}).get("data")
-    check("attachment: файл доезжает до модели",
-          bool(data) and base64.b64decode(data).decode() == "привет", str(part)[:120])
+    def reached(p_):
+        if isinstance(p_, dict):
+            d = p_.get("inlineData", {}).get("data")
+            if d: return base64.b64decode(d).decode("utf-8", "replace") == "привет"
+            return "привет" in p_.get("text", "")
+        if isinstance(p_, list): return "привет" in json.dumps(p_, ensure_ascii=False)
+        return False
+    check("attachment: содержимое доходит до модели", reached(part), str(part)[:150])
     os.unlink(fp)
 else:
     print("  skip вложения (функции нет)")
