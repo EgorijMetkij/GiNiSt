@@ -114,8 +114,12 @@ def cmd_run():
     if shutil.which("termux-wake-lock"):
         subprocess.run(["termux-wake-lock"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
-        proc = subprocess.run([sys.executable, str(AGENT)])
-        return proc.returncode
+        try:  # GINIST_SYS_INT_V1
+            proc = subprocess.run([sys.executable, str(AGENT)])
+            return proc.returncode
+        except KeyboardInterrupt:
+            print("\n[SYS]: прервано сигналом — штатный выход.")
+            return 130
     finally:
         _stty_sane()
         if shutil.which("termux-wake-unlock"):
@@ -156,6 +160,10 @@ def main():
         return cmd_log()
     elif cmd == "bisect":
         return cmd_bisect()
+    elif cmd == "test":  # GINIST_SELFTEST_V1
+        res = _run([sys.executable, str(ROOT / "core" / "selftest.py")] + sys.argv[2:])
+        sys.stdout.write(res.stdout); sys.stderr.write(res.stderr)
+        return res.returncode
     else:
         print(f"Неизвестная команда: {cmd}. Используйте 'sys help'.")
         return 1

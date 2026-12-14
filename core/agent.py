@@ -1,3 +1,41 @@
+try:
+    from core.harness2 import handle_h2_command, get_h2_prompt_block, add_h2_lesson
+except Exception:
+    def handle_h2_command(text): return None
+    def get_h2_prompt_block(limit=8): return ''
+    def add_h2_lesson(rule, tag=None): return ''
+
+def _ginist_sanitize_gemini_payload_v1(payload):
+    if not isinstance(payload, dict):
+        return payload
+    tools = payload.get('tools')
+    if isinstance(tools, list):
+        has_fn = any(isinstance(t, dict) and 'functionDeclarations' in t for t in tools)
+        cleaned_tools = []
+        for t in tools:
+            if not isinstance(t, dict):
+                continue
+            if has_fn and ('googleSearch' in t or 'google_search' in t):
+                continue
+            if 'functionDeclarations' in t and not t['functionDeclarations']:
+                continue
+            if t:
+                cleaned_tools.append(t)
+        if cleaned_tools:
+            payload['tools'] = cleaned_tools
+        else:
+            payload.pop('tools', None)
+    contents = payload.get('contents')
+    if isinstance(contents, list):
+        clean_contents = []
+        for c in contents:
+            if isinstance(c, dict) and c.get('parts'):
+                clean_contents.append(c)
+        if clean_contents:
+            payload['contents'] = clean_contents
+    return payload
+
+import sys as _g_sys, os as _g_os; _g_sys.path.insert(0, _g_os.path.abspath(_g_os.path.join(_g_os.path.dirname(__file__), '..')))
 
 def _ginist_fast_web_lookup_v5(query_text):
     import urllib.request, urllib.parse, json, re
@@ -311,6 +349,10 @@ def _ginist_extract_stream_url(file_path):
     return file_path
 
 def _ginist_translit_ru(text):
+    if isinstance(text, str):
+        _h2_out = handle_h2_command(text)
+        if _h2_out is not None:
+            return _h2_out
     _web_res_v3 = _ginist_fast_web_lookup_v3(text)
     if _web_res_v3:
         return _web_res_v3
@@ -1563,7 +1605,7 @@ def _ginist_inject_web_tools_v1(payload: dict) -> dict:
 
         has_search = any(isinstance(t, dict) and ("googleSearch" in t or "google_search" in t) for t in tools)
         if not has_search:
-            tools.append({"googleSearch": {}})
+            tools.append()
     except Exception:
         pass
     return payload
@@ -1784,6 +1826,15 @@ def _render_chat_bubble(console, text: str, is_user: bool = False, title_label: 
         )
         console.print(Align.left(pnl))
 
+# GINIST_TOOL_ROUTER_V2
+try:
+    from core import tool_router as _tool_router
+except Exception:
+    import tool_router as _tool_router
+_ginist_parse_json_v1 = _tool_router._ginist_parse_json_v1
+_ginist_weather_lookup_v1 = _tool_router._ginist_weather_lookup_v1
+_ginist_rates_lookup_v1 = _tool_router._ginist_rates_lookup_v1
+
 class GiNiStAgent:
     def __init__(self):
         self.env = detect_environment()
@@ -1976,12 +2027,10 @@ class GiNiStAgent:
 
         active_port = self._ensure_proxy_up()
         if active_port:
-            proxy_url = f"socks5h://127.0.0.1:{active_port}"
+            proxy_url = f"http://127.0.0.1:{active_port}"  # GINIST_PROXY_HTTP_V1
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url}))
         else:
-            for env_k in ("ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY", "all_proxy", "https_proxy", "http_proxy"):
-                os.environ.pop(env_k, None)
-            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            opener = urllib.request.build_opener()
 
         parts = [{"text": prompt}]
         if file_path and os.path.isfile(file_path):
@@ -2020,19 +2069,32 @@ class GiNiStAgent:
                     with opener.open(req, timeout=45) as resp:
                         data = json.loads(resp.read().decode("utf-8"))
                         box["ans"] = data["candidates"][0]["content"]["parts"][0]["text"].strip()
-                except urllib.error.HTTPError as e: # GINIST_GROUNDING_400_FALLBACK
-                    if getattr(e, 'code', 0) == 400 and isinstance(locals().get('payload'), dict) and isinstance(payload.get('tools'), list):
-                        _had_gs = any(isinstance(t, dict) and 'googleSearch' in t for t in payload['tools'])
-                        if _had_gs:
-                            payload['tools'] = [t for t in payload['tools'] if not (isinstance(t, dict) and 'googleSearch' in t)]
-                            _retry_req = urllib.request.Request(url, data=json.dumps(payload).encode('utf-8'), headers=headers, method='POST')
-                            with urllib.request.urlopen(_retry_req, timeout=60) as _rr:
-                                data = json.loads(_rr.read().decode('utf-8'))
-
+                # GINIST_400_DIAG_V1
+                except urllib.error.HTTPError as e:
+                    import json as _j, time as _t
+                    from pathlib import Path as _P
+                    try:
+                        detail = e.read().decode("utf-8", "replace")
+                    except Exception:
+                        detail = ""
+                    msg = detail
+                    try:
+                        msg = _j.loads(detail).get("error", {}).get("message", detail)
+                    except Exception:
+                        pass
+                    try:
+                        _d = _P.home() / ".ginist_state"
+                        _d.mkdir(parents=True, exist_ok=True)
+                        with open(_d / "gemini_error.log", "a", encoding="utf-8") as _lf:
+                            _lf.write(f"\n=== {_t.strftime('%F %T')} model={model} code={e.code} port={active_port} ===\n")
+                            _lf.write("KEYS: " + ",".join(sorted(payload_dict.keys())) + "\n")
+                            _lf.write("RESP: " + detail[:2000] + "\n")
+                    except Exception:
+                        pass
                     if e.code in (404, 429, 503):
                         box["retry"] = True
                     else:
-                        box["err"] = f"Ошибка Gemini API ({e.code})"
+                        box["err"] = f"Gemini {e.code}: {str(msg)[:250]}"
                 except Exception as e:
                     box["err"] = f"Ошибка соединения (port={active_port}): {e}"
                 finally:
@@ -2126,7 +2188,27 @@ class GiNiStAgent:
             print("GiNiSt и все фоновые сервисы остановлены.")
         os._exit(0)
 
+    def _classify_tool_intent_v1(self, text):
+        return _tool_router.classify(self, text)
+
+    def _route_tool_v1(self, text):
+        return _tool_router.route(self, text)
+
     def handle_query(self, text: str, file_path: str = "") -> str:
+        _tool_ans = self._route_tool_v1(text)
+        if _tool_ans:
+            return _tool_ans
+        _h2_res = handle_h2_command(text)
+        if _h2_res is not None:
+            return _h2_res
+        try:
+            if isinstance(text, str) and text.strip().lower().startswith(('/lessons', '/exp', 'база опыта', '/learn')):
+                from core.harness2 import handle_h2_command as _h2_cmd
+                _h2_out = _h2_cmd(text)
+                if _h2_out is not None:
+                    return _h2_out
+        except Exception as _h2_err:
+            pass
         _web_ans_v5 = _ginist_fast_web_lookup_v5(text)
         if _web_ans_v5:
             return _web_ans_v5
@@ -2332,6 +2414,206 @@ class GiNiStAgent:
             if self.env.get("is_termux") and shutil.which("termux-wake-unlock"):
                 subprocess.run(["termux-wake-unlock"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             print(f"\n[Сессия сохранена]: {summary.get('summary')}")
+
+
+
+# --- GINIST_HARNESS2_AND_HELPERS_V6 ---
+import glob as _h2_glob
+import json as _h2_json
+import os as _h2_os
+import random as _h2_random
+import re as _h2_re
+import shutil as _h2_shutil
+import socket as _h2_socket
+import subprocess as _h2_subprocess
+import sys as _h2_sys
+import time as _h2_time
+import urllib.parse as _h2_urlparse
+import urllib.request as _h2_urlreq
+
+_H2_ROOT = _h2_os.path.abspath(_h2_os.path.join(_h2_os.path.dirname(__file__), ".."))
+if _H2_ROOT not in _h2_sys.path:
+    _h2_sys.path.insert(0, _H2_ROOT)
+
+try:
+    from core.harness2 import (
+        add_lesson as _h2_add_lesson,
+        ensure_harness2 as _h2_ensure,
+        format_lessons_report as _h2_report,
+        get_lessons_prompt_block as _h2_prompt_block,
+        probe_and_fix_shell as _h2_probe_fix,
+    )
+    _h2_ensure()
+except Exception:
+    def _h2_add_lesson(rule, source="auto"):
+        pass
+    def _h2_report():
+        return "Модуль Harness2 не инициализирован."
+    def _h2_prompt_block(limit=8):
+        return ""
+    def _h2_probe_fix(cmd, err):
+        return None, None
+
+
+def _ginist_fast_web_lookup_v3(text: str):
+    q = (text or "").strip().lower()
+    if not q:
+        return None
+    parts = []
+    if any(w in q for w in ("погод", "температур", "градус")):
+        city_ru = "Новокузнецк"
+        city_en = "Novokuznetsk"
+        cities = {
+            "москв": ("Москва", "Moscow"),
+            "питер": ("Санкт-Петербург", "Saint Petersburg"),
+            "петербург": ("Санкт-Петербург", "Saint Petersburg"),
+            "новосибирск": ("Новосибирск", "Novosibirsk"),
+            "кемеров": ("Кемерово", "Kemerovo"),
+            "сочи": ("Сочи", "Sochi"),
+            "казан": ("Казань", "Kazan"),
+            "екатеринбург": ("Екатеринбург", "Yekaterinburg"),
+        }
+        for k, (ru_n, en_n) in cities.items():
+            if k in q:
+                city_ru, city_en = ru_n, en_n
+                break
+        try:
+            geo_u = f"https://geocoding-api.open-meteo.com/v1/search?name={_h2_urlparse.quote(city_en)}&count=1&language=ru&format=json"
+            geo = _h2_json.loads(_h2_urlreq.urlopen(geo_u, timeout=6).read().decode())
+            res = (geo.get("results") or [{}])[0]
+            lat, lon = res.get("latitude", 53.75), res.get("longitude", 87.11)
+            w_u = f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,apparent_temperature,wind_speed_10m,weather_code&wind_speed_unit=ms"
+            w = _h2_json.loads(_h2_urlreq.urlopen(w_u, timeout=6).read().decode()).get("current", {})
+            t = w.get("temperature_2m")
+            app = w.get("apparent_temperature")
+            wind = w.get("wind_speed_10m")
+            parts.append(f"Погода в г. {city_ru}: {t}°C (ощущается как {app}°C, ветер {wind} м/с)")
+        except Exception as e:
+            parts.append(f"Погода в г. {city_ru}: временно недоступна ({e})")
+
+    if any(w in q for w in ("курс", "доллар", "евро", "юан", "валют", "usd", "eur", "cny", "дюйван")):
+        try:
+            cbr = _h2_json.loads(_h2_urlreq.urlopen("https://www.cbr-xml-daily.ru/daily_json.js", timeout=6).read().decode())
+            val = cbr.get("Valute", {})
+            picked = []
+            if any(w in q for w in ("доллар", "usd")):
+                picked.append("USD")
+            if any(w in q for w in ("евро", "eur")):
+                picked.append("EUR")
+            if any(w in q for w in ("юан", "cny", "дюйван")):
+                picked.append("CNY")
+            if not picked:
+                picked = ["USD", "EUR", "CNY"]
+            for code in picked:
+                if code in val:
+                    v = val[code]
+                    parts.append(f"Курс {v.get('Name')} ({code}): {v.get('Value'):.2f} руб.")
+        except Exception as e:
+            parts.append(f"Курсы валют: ошибка запроса ({e})")
+
+    return "\n".join(parts) if parts else None
+
+
+def _ginist_parse_playlist_url_v6(path: str) -> str:
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                s = line.strip()
+                if s.lower().startswith("file1="):
+                    return s.split("=", 1)[1].strip()
+                if s.startswith("http://") or s.startswith("https://"):
+                    return s
+    except Exception:
+        pass
+    return path
+
+
+import difflib as _ginist_difflib
+def _ginist_fuzzy_audio_match(q_norm, fname_norm):
+    if not q_norm or not fname_norm:
+        return False
+    if q_norm in fname_norm:
+        return True
+    q_clean = re.sub(r'[^a-zа-я0-9]', '', q_norm)
+    f_clean = re.sub(r'[^a-zа-я0-9]', '', fname_norm)
+    if len(q_clean) >= 4 and q_clean in f_clean:
+        return True
+    ratio = _ginist_difflib.SequenceMatcher(None, q_clean, f_clean).ratio()
+    return ratio >= 0.58
+
+def _ginist_direct_audio_play_v8(text: str):
+    q = (text or "").strip().lower()
+    if not q:
+        return None
+    tmpdir = _h2_os.environ.get("TMPDIR", "/data/data/com.termux/files/usr/tmp")
+    sock_path = _h2_os.path.join(tmpdir, "ginist_mpv.sock")
+    log_path = _h2_os.path.join(tmpdir, "ginist_mpv.log")
+
+    if any(w in q for w in ("останови музыку", "выключи музыку", "выключи радио", "останови радио", "/stop")):
+        _h2_subprocess.run(["pkill", "-f", "mpv --no-video"], capture_output=True)
+        if _h2_shutil.which("termux-media-player"):
+            _h2_subprocess.run(["termux-media-player", "stop"], capture_output=True)
+        return "⏹ Воспроизведение остановлено."
+
+    triggers = ("играй ", "играем ", "играть ", "проиграй ", "включи ", "включай ", "поставь ", "запусти ")
+    if not any(q.startswith(t) for t in triggers):
+        return None
+    if not any(w in q for w in ("музык", "трек", "песн", "радио", "фм", "fm", "эфэм", "эфем", "афем", "кузбас")):
+        return None
+
+    music_dir = "/storage/emulated/0/Music"
+    all_files = []
+    for root, _, files in _h2_os.walk(music_dir):
+        for fn in files:
+            if fn.lower().endswith((".pls", ".m3u", ".mp3", ".flac", ".ogg", ".m4a", ".opus", ".wav")):
+                all_files.append(_h2_os.path.join(root, fn))
+    if not all_files:
+        return "В папке /storage/emulated/0/Music не найдено аудиофайлов или плейлистов."
+
+    chosen = None
+    if any(w in q for w in ("кузбас", "радио", "фм", "fm", "эфэм", "эфем", "афем")):
+        for p in all_files:
+            if "kuzbass" in _h2_os.path.basename(p).lower() or p.lower().endswith((".pls", ".m3u")):
+                chosen = p
+                break
+    if not chosen:
+        clean_tracks = [
+            p for p in all_files
+            if not _h2_os.path.basename(p).lower().startswith("audio_")
+            and not p.lower().endswith((".pls", ".m3u"))
+        ]
+        pool = clean_tracks or all_files
+        chosen = _h2_random.choice(pool)
+
+    target = _ginist_parse_playlist_url_v6(chosen) if chosen.lower().endswith((".pls", ".m3u")) else chosen
+    _h2_subprocess.run(["pkill", "-f", "mpv --no-video"], capture_output=True)
+    try:
+        if _h2_os.path.exists(sock_path):
+            _h2_os.remove(sock_path)
+    except Exception:
+        pass
+
+    mpv_bin = _h2_shutil.which("mpv")
+    if mpv_bin:
+        lf = open(log_path, "w", encoding="utf-8")
+        _h2_subprocess.Popen(
+            [
+                mpv_bin,
+                "--no-video",
+                "--ao=opensles",
+                f"--input-ipc-server={sock_path}",
+                target,
+            ],
+            stdin=_h2_subprocess.DEVNULL,
+            stdout=lf,
+            stderr=lf,
+            start_new_session=True,
+        )
+        return f"▶ Запущено через mpv: {_h2_os.path.basename(chosen)}\n(ESC — пауза/мьют, Пробел — стоп)"
+    if _h2_shutil.which("termux-media-player"):
+        _h2_subprocess.Popen(["termux-media-player", "play", target], start_new_session=True)
+        return f"▶ Запущено через termux-media-player: {_h2_os.path.basename(chosen)}"
+    return "Не найден плеер mpv или termux-media-player."
 
 
 if __name__ == "__main__":
