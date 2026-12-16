@@ -364,3 +364,21 @@ def _ginist_build_tree_v12(root_path, max_depth=2):
                 lines.append(f"{prefix}{conn}📄 {name} [{sz}]")
     walk_tree(root_path, "", 1)
     return chr(10).join(lines)
+
+__all__ = [
+    "_ginist_build_attached_context",
+    "_ginist_build_attachment_part",
+    "_ginist_build_attachment_prompt",
+    "_ginist_build_tree",
+    "_ginist_build_tree_v12",
+    "_ginist_clean_surrogates",
+    "_ginist_dir_info",
+    "_ginist_fix_tree_newlines_v1",
+    "_ginist_fmt_size",
+    "_ginist_fmt_size_v12",
+    "_ginist_inject_attached_file_v2",
+    "_ginist_prepare_attached_text",
+    "_ginist_run_inline_fm",
+    "_ginist_try_scan",
+    "_ginist_update_last_dir_from_text",
+]

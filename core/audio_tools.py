@@ -465,3 +465,26 @@ def _ginist_direct_audio_play_v8(text: str):
         _h2_subprocess.Popen(["termux-media-player", "play", target], start_new_session=True)
         return f"▶ Запущено через termux-media-player: {_h2_os.path.basename(chosen)}"
     return "Не найден плеер mpv или termux-media-player."
+
+__all__ = [
+    "_ginist_audio_alias_v9",
+    "_ginist_direct_audio_play_v5",
+    "_ginist_direct_audio_play_v8",
+    "_ginist_extract_stream_url",
+    "_ginist_find_audio_player_v5",
+    "_ginist_find_audio_target",
+    "_ginist_fuzzy_audio_match",
+    "_ginist_is_audio_playing",
+    "_ginist_launch_audio_bg",
+    "_ginist_load_audio_state",
+    "_ginist_normalize_audio_query_v1",
+    "_ginist_parse_playlist_url_v6",
+    "_ginist_parse_playlist_v5",
+    "_ginist_sanitize_shell_cmd_v1",
+    "_ginist_save_audio_state",
+    "_ginist_stop_audio",
+    "_ginist_stop_audio_v4",
+    "_ginist_toggle_mute_pause",
+    "_ginist_translit_ru_en",
+    "_ginist_translit_ru_v5",
+]

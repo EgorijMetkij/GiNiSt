@@ -427,3 +427,13 @@ def _ginist_fast_web_lookup_v3(text: str):
             parts.append(f"Курсы валют: ошибка запроса ({e})")
 
     return "\n".join(parts) if parts else None
+
+__all__ = [
+    "_ginist_clean_net_lookup_v4",
+    "_ginist_fast_web_lookup_v3",
+    "_ginist_fast_web_lookup_v5",
+    "_ginist_inject_web_tools_v1",
+    "_ginist_read_url_v1",
+    "_ginist_smart_download_v1",
+    "_ginist_transparent_md_v1",
+]

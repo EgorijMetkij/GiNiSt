@@ -26,11 +26,14 @@ if hasattr(A, "_ginist_parse_json_v1"):
 else:
     print("  skip парсер JSON (функции нет)")
 
+import core.tool_router as TR
 # --- 2. роутер инструментов (без сети) ---
-if hasattr(A, "_route_tool_v1") and hasattr(A, "_ginist_weather_lookup_v1"):
-    ow, orr = A._ginist_weather_lookup_v1, A._ginist_rates_lookup_v1
-    A._ginist_weather_lookup_v1 = lambda city: f"W:{city}"
-    A._ginist_rates_lookup_v1 = lambda codes: f"R:{codes}"
+if hasattr(A.GiNiStAgent, "_route_tool_v1") and hasattr(TR, "_ginist_weather_lookup_v1"):
+    ow, orr = TR._ginist_weather_lookup_v1, TR._ginist_rates_lookup_v1
+    TR._ginist_weather_lookup_v1 = lambda city: f"W:{city}"
+    TR._ginist_rates_lookup_v1 = lambda codes: f"R:{codes}"
+    _oc = TR.classify
+    TR.classify = lambda agent, text: agent._classify_tool_intent_v1(text)
     def mk(intent):
         s = types.SimpleNamespace()
         s._classify_tool_intent_v1 = lambda text: intent
@@ -40,7 +43,8 @@ if hasattr(A, "_route_tool_v1") and hasattr(A, "_ginist_weather_lookup_v1"):
     check("router: курсы", R(mk({"tool":"rates","currencies":["USD"]}), "q") == "R:['USD']")
     check("router: none -> None", R(mk({"tool":"none"}), "q") is None)
     check("router: классификатор упал -> None", R(mk(None), "q") is None)
-    A._ginist_weather_lookup_v1, A._ginist_rates_lookup_v1 = ow, orr
+    TR._ginist_weather_lookup_v1, TR._ginist_rates_lookup_v1 = ow, orr
+    TR.classify = _oc
 else:
     print("  skip роутер (функций нет)")
 

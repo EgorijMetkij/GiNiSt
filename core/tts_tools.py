@@ -81,3 +81,10 @@ def _ginist_handle_tts_cmd(raw_prompt):
             _ginist_tts_db_op("set", word=clean_w, target=stressed)
             return f"Запомнил ударение для диктора: {clean_w} -> {stressed}"
     return None
+
+__all__ = [
+    "_ginist_apply_tts_dict",
+    "_ginist_handle_tts_cmd",
+    "_ginist_normalize_tts",
+    "_ginist_tts_db_op",
+]
