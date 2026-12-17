@@ -85,6 +85,12 @@ def cmd_commit(msg: str):
         print("[AUTO-ROLLBACK]: Коммит сломал проверку, откатываю...")
         _run(["git", "reset", "--hard", "HEAD~1"])
         return 1
+    tst = _run([sys.executable, str(ROOT / "core" / "selftest.py"), "--offline"])
+    if tst.returncode != 0:
+        sys.stdout.write(tst.stdout)
+        print("[AUTO-ROLLBACK]: Тесты не прошли, откатываю...")
+        _run(["git", "reset", "--hard", "HEAD~1"])
+        return 1
     cur_hash = _run(["git", "rev-parse", "--short", "HEAD"]).stdout.strip()
     print(f"[COMMIT OK]: {cur_hash} — {msg}")
     return 0

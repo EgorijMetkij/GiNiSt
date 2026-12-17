@@ -319,7 +319,7 @@ def _ginist_exec_json_tool(name, args):
         if any(b in cmd for b in blocked):
             return {"error": "Команда заблокирована политикой безопасности"}
         try:
-            proc = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=25)
+            proc = _ginist_safe_run(cmd, shell=True, capture_output=True, text=True, timeout=25)
             out = (proc.stdout or "") + (("\nSTDERR:\n" + proc.stderr) if proc.stderr else "")
             return {"returncode": proc.returncode, "output": out.strip()[:4000] or "(пустой вывод)"}
         except Exception as e:
@@ -542,6 +542,12 @@ DANGEROUS_PATTERNS = (
     r":\(\)\{\s*:\|:\s*&\s*\};:",
 )
 
+def _ginist_safe_run(cmd, *a, **kw):
+    """Единый шлюз shell: блокирует опасные команды до запуска."""
+    if isinstance(cmd, str) and any(re.search(pat, cmd, flags=re.IGNORECASE) for pat in DANGEROUS_PATTERNS):
+        raise ValueError("Команда заблокирована политикой безопасности: " + cmd[:80])
+    return subprocess.run(cmd, *a, **kw)
+
 
 
 
@@ -564,7 +570,7 @@ def _ginist_intercept_raw_call_v12(body):
             tree_out = _ginist_build_tree_v12(m_find.group(1), 2)
             return Markdown(f"```text{chr(10)}{tree_out}{chr(10)}```") if is_md else tree_out
         try:
-            res = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=15)
+            res = _ginist_safe_run(cmd, shell=True, capture_output=True, text=True, timeout=15)
             out = (res.stdout or res.stderr or "Готово.").strip()
             return Markdown(f"```text{chr(10)}{out[:3000]}{chr(10)}```") if is_md else out[:3000]
         except Exception as e:
@@ -597,7 +603,7 @@ def _ginist_intercept_raw_call_v12(body):
         cmd = str(args.get("command") or "")
         if cmd:
             try:
-                res = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=15)
+                res = _ginist_safe_run(cmd, shell=True, capture_output=True, text=True, timeout=15)
                 out = (res.stdout or res.stderr or "Выполнено.").strip()
                 return Markdown(f"```text{chr(10)}{out[:3000]}{chr(10)}```") if is_md else out[:3000]
             except Exception as e:

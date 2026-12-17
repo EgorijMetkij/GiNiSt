@@ -97,5 +97,45 @@ if not OFFLINE and hasattr(A, "_ginist_get_key_v1") and A._ginist_get_key_v1():
 else:
     print("  skip сетевые тесты (--offline или нет ключа)")
 
+
+# --- 6. единый шлюз shell (без реального исполнения) ---
+if hasattr(A, "_ginist_safe_run"):
+    _orig = A.subprocess.run
+    reached = []
+    def _stub(cmd, *a, **kw):
+        reached.append(cmd)
+        return types.SimpleNamespace(returncode=0, stdout="ok", stderr="")
+    A.subprocess.run = _stub
+    for c in ("rm -rf /", "rm -rf  /", "RM -RF /", "reboot", "dd if=/dev/zero"):
+        reached.clear()
+        try:
+            A._ginist_safe_run(c, shell=True)
+            check("shell blocked: " + c, False, "дошло до исполнения")
+        except ValueError:
+            check("shell blocked: " + c, not reached)
+        except Exception as e:
+            check("shell blocked: " + c, False, type(e).__name__)
+    reached.clear()
+    try:
+        r = A._ginist_safe_run("echo hi", shell=True)
+        check("shell safe: echo проходит", bool(reached) and r.returncode == 0)
+    except Exception as e:
+        check("shell safe: echo проходит", False, str(e))
+    A.subprocess.run = _orig
+else:
+    print("  skip шлюз shell (функции нет)")
+
+
+# --- 7. покрытие импортов вырезанных модулей ---
+import importlib
+for _m in ("audio_tools", "web_tools", "file_tools", "tts_tools"):
+    try:
+        _mod = importlib.import_module("core." + _m)
+    except Exception as e:
+        check("imports: " + _m, False, str(e)); continue
+    _names = getattr(_mod, "__all__", [])
+    _miss = [n for n in _names if not hasattr(A, n)]
+    check("imports: " + _m + " (" + str(len(_names)) + ")", not _miss, ",".join(_miss[:5]))
+
 print(f"\nИтог: {len(PASS)} ok, {len(FAIL)} fail")
 sys.exit(1 if FAIL else 0)
