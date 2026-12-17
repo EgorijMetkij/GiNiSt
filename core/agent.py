@@ -805,7 +805,18 @@ class GiNiStAgent:
                     return str(p)
         return ""
 
+    def _system_vpn_active(self) -> bool:
+        """Признак системного VPN Android: наличие tun-интерфейса."""
+        try:
+            from pathlib import Path as _P
+            return any(x.name.startswith('tun') for x in _P('/sys/class/net').iterdir())
+        except Exception:
+            return False
+
     def _ensure_proxy_up(self) -> int:
+        # Если системный VPN уже поднят — sing-box не поднимаем, идём напрямую
+        if self._system_vpn_active():
+            return 0
         try:
             from services.vpn_manager import VPNManager
             vm = getattr(self, "_vpn_mgr", None) or VPNManager()
