@@ -651,18 +651,18 @@ def smart_readline(voice: VoiceEngine, attached_ref: dict) -> str:
                 import select as _sel, subprocess as _sub
                 _r, _, _ = _sel.select([fd], [], [], 0.045)
                 if not _r:
-                    _mpv = _sub.run(["pgrep", "-x", "mpv"], capture_output=True, text=True)
+                    _mpv = _sub.run(["pgrep", "-f", "mpv --no-video"], capture_output=True, text=True)
                     if _mpv.returncode == 0 and _mpv.stdout.strip():
                         _tmp = os.environ.get("TMPDIR", "/data/data/com.termux/files/usr/tmp")
                         _flg = os.path.join(_tmp, "ginist_mpv_paused.flag")
                         _next_p = not os.path.exists(_flg)
                         if _next_p:
                             open(_flg, "w").close()
-                            _sub.run(["pkill", "-STOP", "-x", "mpv"], stdout=_sub.DEVNULL, stderr=_sub.DEVNULL)
+                            _sub.run(["pkill", "-STOP", "-f", "mpv --no-video"], stdout=_sub.DEVNULL, stderr=_sub.DEVNULL)
                             _msg = "🔇 Пауза / Мьют (ESC — продолжить)"
                         else:
                             os.remove(_flg)
-                            _sub.run(["pkill", "-CONT", "-x", "mpv"], stdout=_sub.DEVNULL, stderr=_sub.DEVNULL)
+                            _sub.run(["pkill", "-CONT", "-f", "mpv --no-video"], stdout=_sub.DEVNULL, stderr=_sub.DEVNULL)
                             _msg = "▶ Воспроизведение продолжено"
                         sys.stdout.write("\r\033[2K\033[38;5;46m" + _msg + "\033[0m\r\n")
                         sys.stdout.flush()
