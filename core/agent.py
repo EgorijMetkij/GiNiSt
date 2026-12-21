@@ -1157,23 +1157,24 @@ class GiNiStAgent:
         return reply
 
     def _select_stt_engine(self):
-        print("\nВыберите движок распознавания голоса (STT):")
-        print("  [1] Gemini Audio (gemini-3.5-flash-lite — высокая точность, по умолчанию)")
-        print("  [2] GigaAM v2 (Sherpa-ONNX — точный офлайн для русского языка)")
-        print("  [3] Локальный Whisper.cpp (полностью офлайн)")
+        print("\nВыберите голосовой профиль GiNiSt:")
+        print("  [1] Офлайн-режим: GigaAM v2 (STT) + Системный Google TTS (по умолчанию)")
+        print("  [2] Онлайн-режим: Gemini Audio (STT) + Облачный нейро-TTS (нужен VPN)")
+        print("  [3] Резервный:    Whisper.cpp (STT) + Системный Google TTS")
         try:
             choice = input("Ваш выбор [1/2/3, Enter = 1]: ").strip().lower()
         except (EOFError, KeyboardInterrupt):
             choice = "1"
-        mapping = {
-            "": "gemini", "1": "gemini", "gemini": "gemini",
-            "2": "gigaam", "gigaam": "gigaam", "sherpa": "gigaam",
-            "3": "local", "local": "local", "whisper": "local",
-        }
-        eng = mapping.get(choice, "gemini")
-        self.voice.stt_engine = eng
-        if eng == "local":
+        if choice in ("2", "online", "gemini"):
+            self.voice.stt_engine = "gemini"
+            self.voice.tts_mode = "cloud"
+        elif choice in ("3", "local", "whisper"):
+            self.voice.stt_engine = "local"
+            self.voice.tts_mode = "android"
             self.voice.ensure_whisper_server()
+        else:
+            self.voice.stt_engine = "gigaam"
+            self.voice.tts_mode = "android"
 
     def run_interactive(self):
         sys.stdout.write('\033[2J\033[H')
@@ -1206,7 +1207,7 @@ class GiNiStAgent:
                             self.voice.ensure_whisper_server()
                     else:
                         self._select_stt_engine()
-                    _ginist_render_bubble(f"Активный STT-движок: **{getattr(self.voice, 'stt_engine', 'gemini')}**", is_user=False)
+                    _ginist_render_bubble(f"Профиль голоса: STT=**{getattr(self.voice, 'stt_engine', 'gigaam')}**, TTS=**{getattr(self.voice, 'tts_mode', 'android')}**", is_user=False)
                     continue
                 if _low_fm in ('/fm', 'fm', '/yazi', 'yazi', 'открой файлы', 'файловый менеджер') or _low_fm.startswith('/fm ') or _low_fm.startswith('/yazi '):
                     _parts_fm = q.strip().split(maxsplit=1)

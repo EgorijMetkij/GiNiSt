@@ -542,35 +542,72 @@ class VoiceEngine:
         clean = clean.replace("м/с", "метров в секунду").replace("°", " градусов ").replace("+", "")
         clean = re.sub(r"\s+", " ", clean).strip()
 
-        if not shutil.which("termux-tts-speak"):
-            return
-
         MUTE_EVENT.clear()
+
+        def _play_file(fpath: str):
+            player = "play-audio" if shutil.which("play-audio") else ("mpv" if shutil.which("mpv") else None)
+            if not player or not os.path.exists(fpath):
+                return False
+            cmd = [player, fpath] if player != "mpv" else [player, "--no-video", "--ao=opensles", fpath]
+            self._audio_proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            while self._audio_proc.poll() is None:
+                if MUTE_EVENT.is_set():
+                    try:
+                        self._audio_proc.kill()
+                    except Exception:
+                        pass
+                    break
+                time.sleep(0.05)
+            return True
 
         def _worker():
             with self._tts_lock:
-                chunks = [c.strip() for c in re.split(r"(?<=[.!?])\s+", clean) if c.strip()]
-                if not chunks:
-                    chunks = [clean]
-                for part in chunks:
-                    if MUTE_EVENT.is_set():
-                        break
+                mode = getattr(self, "tts_mode", "android")
+                tmp_dir = os.environ.get("TMPDIR", "/data/data/com.termux/files/usr/tmp")
+                os.makedirs(tmp_dir, exist_ok=True)
+
+                # Онлайн-режим: облачный нейросетевой синтез (Edge / Gemini) с авто-откатом на системный Android TTS
+                if mode == "cloud" and not MUTE_EVENT.is_set():
+                    out_mp3 = os.path.join(tmp_dir, "ginist_cloud_tts.mp3")
                     try:
-                        self._audio_proc = subprocess.Popen(
-                            ["termux-tts-speak", "-l", "ru", "-r", "1.1", part[:1200]],
-                            stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL,
-                        )
-                        while self._audio_proc.poll() is None:
-                            if MUTE_EVENT.is_set():
-                                try:
-                                    self._audio_proc.kill()
-                                except Exception:
-                                    pass
-                                break
-                            time.sleep(0.05)
+                        import asyncio, edge_tts
+                        if os.path.exists(out_mp3):
+                            os.remove(out_mp3)
+                        async def _gen():
+                            comm = edge_tts.Communicate(clean[:2500], getattr(self, "edge_voice", "ru-RU-DmitryNeural"))
+                            await comm.save(out_mp3)
+                        asyncio.run(_gen())
+                        if os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 256:
+                            if not MUTE_EVENT.is_set():
+                                _play_file(out_mp3)
+                            return
                     except Exception:
-                        break
+                        pass
+
+                # Офлайн-режим (или резерв при отсутствии сети): системный синтез Android (Google TTS)
+                if not MUTE_EVENT.is_set() and shutil.which("termux-tts-speak"):
+                    chunks = [c.strip() for c in re.split(r"(?<=[.!?])\s+", clean) if c.strip()]
+                    if not chunks:
+                        chunks = [clean]
+                    for part in chunks:
+                        if MUTE_EVENT.is_set():
+                            break
+                        try:
+                            self._audio_proc = subprocess.Popen(
+                                ["termux-tts-speak", "-l", "ru", "-r", "1.1", part[:1200]],
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,
+                            )
+                            while self._audio_proc.poll() is None:
+                                if MUTE_EVENT.is_set():
+                                    try:
+                                        self._audio_proc.kill()
+                                    except Exception:
+                                        pass
+                                    break
+                                time.sleep(0.05)
+                        except Exception:
+                            break
 
         threading.Thread(target=_worker, daemon=True).start()
 
