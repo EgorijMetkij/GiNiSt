@@ -1190,12 +1190,32 @@ class GiNiStAgent:
         self.mem.log_turn(self.session_id, text, reply)
         return reply
 
+    def _select_stt_engine(self):
+        print("\nВыберите движок распознавания голоса (STT):")
+        print("  [1] Gemini Audio (gemini-3.5-flash-lite — высокая точность, по умолчанию)")
+        print("  [2] Groq Whisper (whisper-large-v3-turbo — нужен GROQ_API_KEY)")
+        print("  [3] Локальный Whisper.cpp (полностью офлайн)")
+        try:
+            choice = input("Ваш выбор [1/2/3, Enter = 1]: ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            choice = "1"
+        mapping = {
+            "": "gemini", "1": "gemini", "gemini": "gemini",
+            "2": "groq", "groq": "groq",
+            "3": "local", "local": "local", "whisper": "local",
+        }
+        eng = mapping.get(choice, "gemini")
+        self.voice.stt_engine = eng
+        if eng == "local":
+            self.voice.ensure_whisper_server()
+
     def run_interactive(self):
-        sys.stdout.write('\033[2J')
+        sys.stdout.write('\033[2J\033[H')
         sys.stdout.flush()
-        os.system('clear')
+        self._select_stt_engine()
+        sys.stdout.write('\033[2J\033[H')
+        sys.stdout.flush()
         self.write_cheatsheet()
-        self.voice.ensure_whisper_server()
         if self.env.get("is_termux") and shutil.which("termux-wake-lock"):
             subprocess.run(["termux-wake-lock"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
@@ -1212,6 +1232,16 @@ class GiNiStAgent:
             while True:
                 q = smart_readline(self.voice, self.attached)
                 _low_fm = q.strip().lower()
+                if _low_fm in ('/stt', 'stt') or _low_fm.startswith('/stt '):
+                    parts = _low_fm.split(maxsplit=1)
+                    if len(parts) > 1 and parts[1] in ('gemini', 'groq', 'local'):
+                        self.voice.stt_engine = parts[1]
+                        if parts[1] == 'local':
+                            self.voice.ensure_whisper_server()
+                    else:
+                        self._select_stt_engine()
+                    _ginist_render_bubble(f"Активный STT-движок: **{getattr(self.voice, 'stt_engine', 'gemini')}**", is_user=False)
+                    continue
                 if _low_fm in ('/fm', 'fm', '/yazi', 'yazi', 'открой файлы', 'файловый менеджер') or _low_fm.startswith('/fm ') or _low_fm.startswith('/yazi '):
                     _parts_fm = q.strip().split(maxsplit=1)
                     _arg_fm = _parts_fm[1] if len(_parts_fm) > 1 else ''

@@ -380,12 +380,14 @@ class VoiceEngine:
             print(f"[Голос] {self.last_stt_debug}")
             return ""
 
-        self._status_line("⠙  Распознавание Whisper...")
-        text = self._stt_whisper(wav_file)
+        eng = getattr(self, "stt_engine", "gemini")
+        labels = {"gemini": "Gemini Audio", "groq": "Groq Whisper", "local": "Whisper Local"}
+        self._status_line(f"⠙  Распознавание ({labels.get(eng, eng)})...")
+        text = self._transcribe_audio(wav_file)
         self._status_line("")
 
         if not text:
-            self.last_stt_debug = f"Whisper пусто (model={os.path.basename(self.whisper_model)}, rms={rms:.1f})"
+            self.last_stt_debug = f"STT ({eng}) пусто (rms={rms:.1f})"
             print(f"[Голос] {self.last_stt_debug}")
             return ""
 
@@ -396,6 +398,87 @@ class VoiceEngine:
 
         self.last_stt_debug = f"OK (rms={rms:.1f})"
         return text.strip()
+
+    def _read_env_key(self, var_name: str) -> str:
+        val = os.environ.get(var_name, "").strip()
+        if val:
+            return val
+        for env_p in (Path.home() / ".env", Path.home() / "ginist/.env"):
+            if env_p.is_file():
+                for ln in env_p.read_text(encoding="utf-8", errors="ignore").splitlines():
+                    if ln.strip().startswith(var_name + "="):
+                        v = ln.split("=", 1)[1].strip().strip('"').strip("'")
+                        if v:
+                            os.environ[var_name] = v
+                            return v
+        return ""
+
+    def _transcribe_audio(self, wav_path: str) -> str:
+        eng = getattr(self, "stt_engine", "gemini")
+        if eng == "gemini":
+            txt = self._stt_gemini(wav_path)
+            if txt:
+                return txt
+        elif eng == "groq":
+            txt = self._stt_groq(wav_path)
+            if txt:
+                return txt
+        return self._stt_whisper(wav_path)
+
+    def _stt_gemini(self, wav_path: str) -> str:
+        key = self._read_env_key("GEMINI_API_KEY")
+        if not key or not os.path.isfile(wav_path):
+            return ""
+        try:
+            import base64, urllib.request
+            b64 = base64.b64encode(Path(wav_path).read_bytes()).decode("ascii")
+            prompt = (
+                "Транскрибируй эту голосовую команду на русском языке дословно. "
+                "Контекст: голосовой ассистент GiNiSt в Termux (команды: играй, включи, радио, Кузбасс FM, погода, "
+                "курс валют, прочитай репозиторий, запомни, файлы, статус). "
+                "Верни ТОЛЬКО распознанный текст без кавычек, комментариев и пояснений."
+            )
+            payload = json.dumps({
+                "contents": [{
+                    "parts": [
+                        {"text": prompt},
+                        {"inline_data": {"mime_type": "audio/wav", "data": b64}}
+                    ]
+                }],
+                "generationConfig": {"temperature": 0.0}
+            }).encode("utf-8")
+            url = f"https://googleapis.com{key}"
+            req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with opener.open(req, timeout=15) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                return data["candidates"][0]["content"]["parts"][0]["text"].strip().strip('"')
+        except Exception:
+            return ""
+
+    def _stt_groq(self, wav_path: str) -> str:
+        key = self._read_env_key("GROQ_API_KEY")
+        if not key or not os.path.isfile(wav_path) or not shutil.which("curl"):
+            return ""
+        try:
+            res = subprocess.run(
+                [
+                    "curl", "-s", "-m", "15",
+                    "https://groq.com",
+                    "-H", f"Authorization: Bearer {key}",
+                    "-F", f"file=@{wav_path}",
+                    "-F", "model=whisper-large-v3-turbo",
+                    "-F", "language=ru",
+                    "-F", "prompt=GiNiSt, Termux, Кузбасс FM, репозитории, погода, курс валют",
+                    "-F", "response_format=json",
+                ],
+                capture_output=True, text=True, timeout=16
+            )
+            if res.returncode == 0 and res.stdout.strip().startswith("{"):
+                return json.loads(res.stdout).get("text", "").strip()
+        except Exception:
+            pass
+        return ""
 
     def _stt_whisper(self, wav_path: str) -> str:
         if shutil.which("curl"):
