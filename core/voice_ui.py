@@ -562,18 +562,21 @@ class VoiceEngine:
                 out_mp3 = os.path.join(tmp_dir, "ginist_edge_tts.mp3")
                 voice_name = getattr(self, "edge_voice", "ru-RU-DmitryNeural")
 
-                # 1. Пробуем студийный нейросетевой Edge TTS
                 edge_ok = False
                 if not MUTE_EVENT.is_set():
                     try:
                         if os.path.exists(out_mp3):
                             os.remove(out_mp3)
                         clean_edge = clean.replace("+", "")[:2500]
+                        clean_env = os.environ.copy()
+                        for pk in ("ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY", "all_proxy", "https_proxy", "http_proxy"):
+                            clean_env.pop(pk, None)
                         res = subprocess.run(
                             [sys.executable, "-m", "edge_tts", "--voice", voice_name, "--text", clean_edge, "--write-media", out_mp3],
                             capture_output=True,
                             text=True,
-                            timeout=12,
+                            env=clean_env,
+                            timeout=25,
                         )
                         if res.returncode == 0 and os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 256:
                             edge_ok = True
@@ -585,7 +588,6 @@ class VoiceEngine:
                 if edge_ok or MUTE_EVENT.is_set():
                     return
 
-                # 2. Резервный локальный Silero TTS (если нет интернета)
                 if not self.silero_path or not os.path.exists(self.silero_path):
                     return
                 try:
