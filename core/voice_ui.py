@@ -508,7 +508,7 @@ class VoiceEngine:
                 self._audio_proc.kill()
             except Exception:
                 pass
-        for _p in ("play-audio", "aplay", "sox", "play"):
+        for _p in ("termux-tts-speak", "play-audio", "aplay", "sox", "play"):
             if shutil.which(_p):
                 subprocess.run(["pkill", "-9", "-x", _p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
@@ -527,95 +527,6 @@ class VoiceEngine:
         t = re.sub(r"\s+", " ", t).strip()
         return t
 
-    def _prepare_piper_with_lexicon(self, text_lower: str):
-        import unicodedata, sherpa_onnx
-        base = Path.home() / "models/piper/vits-piper-ru_RU-dmitri-medium"
-        if not base.is_dir():
-            cands = list((Path.home() / "models/piper").glob("vits-piper-*"))
-            if cands:
-                base = cands[0]
-        model_p = base / "ru_RU-dmitri-medium.onnx"
-        if not model_p.is_file():
-            onx = list(base.glob("*.onnx"))
-            if onx:
-                model_p = onx[0]
-        tokens_p = base / "tokens.txt"
-        if not (model_p.is_file() and tokens_p.is_file()):
-            return None
-
-        valid_tokens = getattr(self, "_piper_valid_tokens", None)
-        if valid_tokens is None:
-            valid_tokens = set()
-            for line in tokens_p.read_text(encoding="utf-8").splitlines():
-                parts = line.split()
-                if parts:
-                    valid_tokens.add(parts[0])
-            self._piper_valid_tokens = valid_tokens
-
-        lex_path = base / "dyn_lexicon.txt"
-        lex_map = getattr(self, "_piper_lex_map", None)
-        if lex_map is None:
-            lex_map = {}
-            if lex_path.is_file():
-                for line in lex_path.read_text(encoding="utf-8").splitlines():
-                    sp = line.split(" ", 1)
-                    if len(sp) == 2:
-                        lex_map[sp[0]] = sp[1]
-            self._piper_lex_map = lex_map
-
-        words = set(w.lower() for w in re.findall(r"\w+", text_lower) if not w.isdigit() and len(w) <= 40)
-        missing = [w for w in words if w not in lex_map]
-
-        if missing and shutil.which("espeak"):
-            updated = False
-            for w in missing:
-                try:
-                    res = subprocess.run(
-                        ["espeak", "-v", "ru", "-q", "--ipa", "--stdin"],
-                        input=w + "\n",
-                        capture_output=True,
-                        text=True,
-                        encoding="utf-8",
-                        timeout=2,
-                    )
-                    ipa = unicodedata.normalize("NFD", res.stdout.strip())
-                    chars = [ch for ch in ipa if ch in valid_tokens]
-                    if chars:
-                        lex_map[w] = " ".join(chars)
-                        updated = True
-                except Exception:
-                    pass
-            if updated:
-                lex_path.write_text(
-                    "\n".join(f"{k} {v}" for k, v in sorted(lex_map.items())) + "\n",
-                    encoding="utf-8",
-                )
-                self._piper_tts = None
-
-        tts = getattr(self, "_piper_tts", None)
-        if tts is not None:
-            return tts
-
-        if not lex_path.is_file():
-            lex_path.write_text("привет p rʲ i vʲ ˈ e t\n", encoding="utf-8")
-
-        tts_config = sherpa_onnx.OfflineTtsConfig(
-            model=sherpa_onnx.OfflineTtsModelConfig(
-                vits=sherpa_onnx.OfflineTtsVitsModelConfig(
-                    model=str(model_p),
-                    lexicon=str(lex_path),
-                    tokens=str(tokens_p),
-                ),
-                num_threads=4,
-                debug=False,
-                provider="cpu",
-            ),
-            max_num_sentences=1,
-        )
-        tts = sherpa_onnx.OfflineTts(tts_config)
-        self._piper_tts = tts
-        return tts
-
     def speak_async(self, text: str):
         clean = self._clean_for_tts(text)
         if not clean:
@@ -631,80 +542,35 @@ class VoiceEngine:
         clean = clean.replace("м/с", "метров в секунду").replace("°", " градусов ").replace("+", "")
         clean = re.sub(r"\s+", " ", clean).strip()
 
-        MUTE_EVENT.clear()
+        if not shutil.which("termux-tts-speak"):
+            return
 
-        def _play_file(fpath: str):
-            player = "play-audio" if shutil.which("play-audio") else ("mpv" if shutil.which("mpv") else ("aplay" if shutil.which("aplay") else None))
-            if not player or not os.path.exists(fpath):
-                return False
-            cmd = [player, fpath] if player != "mpv" else [player, "--no-video", "--ao=opensles", fpath]
-            self._audio_proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            while self._audio_proc.poll() is None:
-                if MUTE_EVENT.is_set():
-                    try:
-                        self._audio_proc.kill()
-                    except Exception:
-                        pass
-                    break
-                time.sleep(0.05)
-            return True
+        MUTE_EVENT.clear()
 
         def _worker():
             with self._tts_lock:
-                tmp_dir = os.environ.get("TMPDIR", "/data/data/com.termux/files/usr/tmp")
-                os.makedirs(tmp_dir, exist_ok=True)
-                out_wav = os.path.join(tmp_dir, "ginist_piper_tts.wav")
-
-                try:
-                    low_clean = clean.lower()
-                    tts = self._prepare_piper_with_lexicon(low_clean)
-                    if tts is not None and not MUTE_EVENT.is_set():
-                        import wave, array
-                        chunks = [c.strip() for c in re.split(r"(?<=[.!?])\s+", low_clean) if c.strip()]
-                        if not chunks:
-                            chunks = [low_clean]
-                        for part in chunks:
-                            if MUTE_EVENT.is_set():
-                                break
-                            devnull = os.open(os.devnull, os.O_WRONLY)
-                            old_err = os.dup(2)
-                            try:
-                                os.dup2(devnull, 2)
-                                audio = tts.generate(part[:600], sid=0, speed=1.05)
-                            finally:
-                                os.dup2(old_err, 2)
-                                os.close(old_err)
-                                os.close(devnull)
-                            if MUTE_EVENT.is_set() or not audio.samples:
-                                break
-                            pcm = array.array("h", [max(-32768, min(32767, int(s * 32767.0))) for s in audio.samples])
-                            with wave.open(out_wav, "wb") as wf:
-                                wf.setnchannels(1)
-                                wf.setsampwidth(2)
-                                wf.setframerate(audio.sample_rate)
-                                wf.writeframes(pcm.tobytes())
-                            _play_file(out_wav)
-                        return
-                except Exception as e:
-                    try:
-                        open(os.path.join(tmp_dir, "ginist_piper_err.log"), "w").write(str(e))
-                    except Exception:
-                        pass
-
-                if not MUTE_EVENT.is_set() and shutil.which("termux-tts-speak"):
+                chunks = [c.strip() for c in re.split(r"(?<=[.!?])\s+", clean) if c.strip()]
+                if not chunks:
+                    chunks = [clean]
+                for part in chunks:
+                    if MUTE_EVENT.is_set():
+                        break
                     try:
                         self._audio_proc = subprocess.Popen(
-                            ["termux-tts-speak", "-l", "ru", clean[:1500]],
+                            ["termux-tts-speak", "-l", "ru", "-r", "1.1", part[:1200]],
                             stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL,
                         )
                         while self._audio_proc.poll() is None:
                             if MUTE_EVENT.is_set():
-                                self._audio_proc.kill()
+                                try:
+                                    self._audio_proc.kill()
+                                except Exception:
+                                    pass
                                 break
-                            time.sleep(0.06)
+                            time.sleep(0.05)
                     except Exception:
-                        pass
+                        break
 
         threading.Thread(target=_worker, daemon=True).start()
 
