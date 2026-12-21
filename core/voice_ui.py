@@ -646,20 +646,50 @@ class VoiceEngine:
 
                 # Онлайн-профиль: единый запрос в Gemini 2.5 Flash TTS без дробления и обрывов
                 if mode == "cloud" and not MUTE_EVENT.is_set():
-                    out_mp3 = os.path.join(tmp_dir, "ginist_edge_cloud.mp3")
                     try:
-                        import asyncio, edge_tts
-                        if os.path.exists(out_mp3):
-                            os.remove(out_mp3)
+                        import asyncio, socket, aiohttp, edge_tts
                         for pk in ("ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY", "all_proxy", "https_proxy", "http_proxy"):
                             os.environ.pop(pk, None)
-                        async def _gen_edge():
-                            comm = edge_tts.Communicate(clean[:550], getattr(self, "edge_voice", "ru-RU-DmitryNeural"))
-                            await comm.save(out_mp3)
-                        asyncio.run(_gen_edge())
-                        if os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 256:
-                            if not MUTE_EVENT.is_set():
-                                _play_file(out_mp3)
+
+                        sents = [c.strip() for c in re.split(r"(?<=[.!?])\s+", clean) if c.strip()]
+                        if not sents:
+                            sents = [clean]
+                        blocks = []
+                        buf = ""
+                        for s in sents:
+                            limit = 220 if not blocks else 600
+                            if len(buf) + len(s) < limit:
+                                buf = (buf + " " + s).strip()
+                            else:
+                                if buf:
+                                    blocks.append(buf)
+                                buf = s[:600]
+                        if buf:
+                            blocks.append(buf)
+
+                        voice_name = getattr(self, "edge_voice", "ru-RU-DmitryNeural")
+                        edge_ok = False
+
+                        async def _synth_block(txt_blk: str, target_mp3: str):
+                            conn = aiohttp.TCPConnector(family=socket.AF_INET)
+                            async with aiohttp.ClientSession(connector=conn) as sess:
+                                comm = edge_tts.Communicate(txt_blk, voice_name)
+                                await comm.save(target_mp3)
+
+                        for idx, blk in enumerate(blocks):
+                            if MUTE_EVENT.is_set():
+                                break
+                            out_mp3 = os.path.join(tmp_dir, f"ginist_edge_{idx}.mp3")
+                            if os.path.exists(out_mp3):
+                                os.remove(out_mp3)
+                            asyncio.run(_synth_block(blk, out_mp3))
+                            if os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 256:
+                                edge_ok = True
+                                if not MUTE_EVENT.is_set():
+                                    _play_file(out_mp3)
+                            else:
+                                break
+                        if edge_ok or MUTE_EVENT.is_set():
                             return
                     except Exception:
                         pass
