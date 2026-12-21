@@ -633,18 +633,22 @@ class VoiceEngine:
 
                 # Онлайн-профиль: единый запрос в Gemini 2.5 Flash TTS без дробления и обрывов
                 if mode == "cloud" and not MUTE_EVENT.is_set():
-                    out_wav = os.path.join(tmp_dir, "ginist_gem_tts_full.wav")
-                    if os.path.exists(out_wav):
-                        try:
-                            os.remove(out_wav)
-                        except Exception:
-                            pass
-                    if self._synth_gemini_wav(clean[:650], out_wav):
-                        if not MUTE_EVENT.is_set():
-                            _play_file(out_wav)
-                        return
+                    out_mp3 = os.path.join(tmp_dir, "ginist_edge_cloud.mp3")
+                    try:
+                        import asyncio, edge_tts
+                        if os.path.exists(out_mp3):
+                            os.remove(out_mp3)
+                        async def _gen_edge():
+                            comm = edge_tts.Communicate(clean[:2500], getattr(self, "edge_voice", "ru-RU-DmitryNeural"))
+                            await comm.save(out_mp3)
+                        asyncio.run(_gen_edge())
+                        if os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 256:
+                            if not MUTE_EVENT.is_set():
+                                _play_file(out_mp3)
+                            return
+                    except Exception:
+                        pass
 
-                # Офлайн-профиль (или резерв при обрыве сети): системный Android Google TTS
                 if not MUTE_EVENT.is_set() and shutil.which("termux-tts-speak"):
                     chunks = [c.strip() for c in re.split(r"(?<=[.!?])\s+", clean) if c.strip()]
                     if not chunks:
