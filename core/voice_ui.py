@@ -654,7 +654,7 @@ class VoiceEngine:
                         for pk in ("ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY", "all_proxy", "https_proxy", "http_proxy"):
                             os.environ.pop(pk, None)
                         async def _gen_edge():
-                            comm = edge_tts.Communicate(clean[:2500], getattr(self, "edge_voice", "ru-RU-DmitryNeural"))
+                            comm = edge_tts.Communicate(clean[:550], getattr(self, "edge_voice", "ru-RU-DmitryNeural"))
                             await comm.save(out_mp3)
                         asyncio.run(_gen_edge())
                         if os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 256:
