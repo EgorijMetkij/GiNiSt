@@ -529,12 +529,65 @@ class VoiceEngine:
 
     def speak_async(self, text: str):
         clean = self._clean_for_tts(text)
-        if not clean or not self.silero_path or not os.path.exists(self.silero_path):
+        if not clean:
             return
+        try:
+            from core.tts_tools import _ginist_normalize_tts, _ginist_apply_tts_dict
+            clean = _ginist_apply_tts_dict(_ginist_normalize_tts(clean))
+        except Exception:
+            pass
+
         MUTE_EVENT.clear()
+
+        def _play_file(fpath: str):
+            player = "play-audio" if shutil.which("play-audio") else ("mpv" if shutil.which("mpv") else ("aplay" if shutil.which("aplay") else None))
+            if not player or not os.path.exists(fpath):
+                return False
+            cmd = [player, fpath] if player != "mpv" else [player, "--no-video", "--ao=opensles", fpath]
+            self._audio_proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            while self._audio_proc.poll() is None:
+                if MUTE_EVENT.is_set():
+                    try:
+                        self._audio_proc.kill()
+                    except Exception:
+                        pass
+                    break
+                time.sleep(0.06)
+            return True
 
         def _worker():
             with self._tts_lock:
+                tmp_dir = os.environ.get("TMPDIR", "/data/data/com.termux/files/usr/tmp")
+                os.makedirs(tmp_dir, exist_ok=True)
+                out_mp3 = os.path.join(tmp_dir, "ginist_edge_tts.mp3")
+                voice_name = getattr(self, "edge_voice", "ru-RU-DmitryNeural")
+
+                # 1. Пробуем студийный нейросетевой Edge TTS
+                edge_ok = False
+                if not MUTE_EVENT.is_set():
+                    try:
+                        if os.path.exists(out_mp3):
+                            os.remove(out_mp3)
+                        clean_edge = clean.replace("+", "")[:2500]
+                        res = subprocess.run(
+                            [sys.executable, "-m", "edge_tts", "--voice", voice_name, "--text", clean_edge, "--write-media", out_mp3],
+                            capture_output=True,
+                            text=True,
+                            timeout=12,
+                        )
+                        if res.returncode == 0 and os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 256:
+                            edge_ok = True
+                            if not MUTE_EVENT.is_set():
+                                _play_file(out_mp3)
+                    except Exception:
+                        edge_ok = False
+
+                if edge_ok or MUTE_EVENT.is_set():
+                    return
+
+                # 2. Резервный локальный Silero TTS (если нет интернета)
+                if not self.silero_path or not os.path.exists(self.silero_path):
+                    return
                 try:
                     import torch
                     if self._tts_model is None:
@@ -555,7 +608,6 @@ class VoiceEngine:
                     if buf:
                         merged.append(buf)
 
-                    tmp_dir = os.environ.get("TMPDIR", "/data/data/com.termux/files/usr/tmp")
                     out_wav = os.path.join(tmp_dir, "ginist_tts.wav")
                     for part in merged:
                         if MUTE_EVENT.is_set():
@@ -563,18 +615,7 @@ class VoiceEngine:
                         self._tts_model.save_wav(text=part, speaker="eugene", sample_rate=48000, audio_path=out_wav)
                         if MUTE_EVENT.is_set():
                             break
-                        player = "play-audio" if shutil.which("play-audio") else ("aplay" if shutil.which("aplay") else None)
-                        if player:
-                            self._audio_proc = subprocess.Popen(
-                                [player, out_wav],
-                                stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL,
-                            )
-                            while self._audio_proc.poll() is None:
-                                if MUTE_EVENT.is_set():
-                                    self._audio_proc.terminate()
-                                    break
-                                time.sleep(0.08)
+                        _play_file(out_wav)
                 except Exception:
                     pass
 
