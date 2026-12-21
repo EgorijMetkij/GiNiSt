@@ -613,15 +613,12 @@ class VoiceEngine:
                         sents = [clean]
                     blocks = []
                     buf = ""
-                    for s in sents:
-                        if len(buf) + len(s) < 280:
-                            buf = (buf + " " + s).strip()
-                        else:
-                            if buf:
-                                blocks.append(buf)
-                            buf = s[:280]
-                    if buf:
-                        blocks.append(buf)
+                    if len(clean) <= 750:
+                        blocks = [clean]
+                    else:
+                        first_part = sents[0][:300]
+                        rest_part = " ".join(sents[1:])[:1800]
+                        blocks = [first_part] + ([rest_part] if rest_part.strip() else [])
 
                     any_gem_ok = False
                     with ThreadPoolExecutor(max_workers=2) as pool:
