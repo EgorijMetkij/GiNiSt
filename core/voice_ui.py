@@ -471,22 +471,29 @@ class VoiceEngine:
 
     def _stt_gigaam(self, wav_path: str) -> str:
         model_dir = Path.home() / "models/gigaam"
-        model_onnx = model_dir / "model.int8.onnx"
-        if not model_onnx.is_file():
-            model_onnx = model_dir / "model.onnx"
-        tokens_txt = model_dir / "tokens.txt"
-        if not model_onnx.is_file() or not tokens_txt.is_file():
-            self.last_stt_debug = "GigaAM: не найдены файлы модели в ~/models/gigaam"
+        enc = model_dir / "encoder.int8.onnx"
+        if not enc.is_file():
+            enc = model_dir / "encoder.onnx"
+        dec = model_dir / "decoder.onnx"
+        joi = model_dir / "joiner.onnx"
+        tok = model_dir / "tokens.txt"
+        if not (enc.is_file() and dec.is_file() and joi.is_file() and tok.is_file()):
+            self.last_stt_debug = "GigaAM: не найдены файлы encoder/decoder/joiner в ~/models/gigaam"
             print(f"[STT Fallback -> Whisper] {self.last_stt_debug}")
             return ""
         try:
             import wave, array, sherpa_onnx
             rec = getattr(self, "_gigaam_rec", None)
             if rec is None:
-                rec = sherpa_onnx.OfflineRecognizer.from_nemo_ctc(
-                    model=str(model_onnx),
-                    tokens=str(tokens_txt),
+                rec = sherpa_onnx.OfflineRecognizer.from_transducer(
+                    encoder=str(enc),
+                    decoder=str(dec),
+                    joiner=str(joi),
+                    tokens=str(tok),
                     num_threads=4,
+                    sample_rate=16000,
+                    feature_dim=64,
+                    decoding_method="greedy_search",
                     debug=False,
                 )
                 self._gigaam_rec = rec
