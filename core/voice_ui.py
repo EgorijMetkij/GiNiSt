@@ -610,7 +610,7 @@ class VoiceEngine:
         MUTE_EVENT.clear()
 
         def _play_file(fpath: str):
-            player = "mpv" if shutil.which("mpv") else ("play-audio" if shutil.which("play-audio") else None)
+            player = "play-audio" if shutil.which("play-audio") else ("mpv" if shutil.which("mpv") else None)
             if not player or not os.path.exists(fpath):
                 return False
             cmd = [player, fpath] if player != "mpv" else [player, "--no-video", "--ao=opensles", fpath]
@@ -638,6 +638,8 @@ class VoiceEngine:
                         import asyncio, edge_tts
                         if os.path.exists(out_mp3):
                             os.remove(out_mp3)
+                        for pk in ("ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY", "all_proxy", "https_proxy", "http_proxy"):
+                            os.environ.pop(pk, None)
                         async def _gen_edge():
                             comm = edge_tts.Communicate(clean[:2500], getattr(self, "edge_voice", "ru-RU-DmitryNeural"))
                             await comm.save(out_mp3)
@@ -894,18 +896,14 @@ class ThinkingSpinner:
         cols = max(20, _term_cols() - 1)
         raw = f"{spin}  {label}... {elapsed:04.1f}с"
         line = _fit_line(raw, cols)
-        seq = f"\r\033[2K\033[1;32m{line}\033[0m"
         try:
-            os.write(1, seq.encode("utf-8", errors="ignore"))
+            sys.stdout.write(f"\r\033[2K\033[1;32m{line}\033[0m")
+            sys.stdout.flush()
         except Exception:
             pass
 
     def start(self):
         self._stop.clear()
-        try:
-            os.write(1, b"\033[?25l")
-        except Exception:
-            pass
         self._draw_bottom(0, 0.0)
 
         def _loop():
@@ -926,6 +924,7 @@ class ThinkingSpinner:
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=0.35)
         try:
-            os.write(1, b"\r\033[2K\033[?25h")
+            sys.stdout.write("\r\033[2K")
+            sys.stdout.flush()
         except Exception:
             pass
