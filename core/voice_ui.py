@@ -527,10 +527,8 @@ class VoiceEngine:
         t = re.sub(r"\s+", " ", t).strip()
         return t
 
-    def _get_piper_tts(self):
-        tts = getattr(self, "_piper_tts", None)
-        if tts is not None:
-            return tts
+    def _prepare_piper_with_lexicon(self, text_lower: str):
+        import unicodedata, sherpa_onnx
         base = Path.home() / "models/piper/vits-piper-ru_RU-dmitri-medium"
         if not base.is_dir():
             cands = list((Path.home() / "models/piper").glob("vits-piper-*"))
@@ -542,16 +540,64 @@ class VoiceEngine:
             if onx:
                 model_p = onx[0]
         tokens_p = base / "tokens.txt"
-        data_dir = base / "espeak-ng-data"
-        if not (model_p.is_file() and tokens_p.is_file() and data_dir.is_dir()):
+        if not (model_p.is_file() and tokens_p.is_file()):
             return None
-        import sherpa_onnx
+
+        valid_tokens = getattr(self, "_piper_valid_tokens", None)
+        if valid_tokens is None:
+            valid_tokens = set()
+            for line in tokens_p.read_text(encoding="utf-8").splitlines():
+                parts = line.split()
+                if parts:
+                    valid_tokens.add(parts[0])
+            self._piper_valid_tokens = valid_tokens
+
+        lex_path = base / "dyn_lexicon.txt"
+        lex_map = getattr(self, "_piper_lex_map", None)
+        if lex_map is None:
+            lex_map = {}
+            if lex_path.is_file():
+                for line in lex_path.read_text(encoding="utf-8").splitlines():
+                    sp = line.split(" ", 1)
+                    if len(sp) == 2:
+                        lex_map[sp[0]] = sp[1]
+            self._piper_lex_map = lex_map
+
+        words = set(re.findall(r"[а-яёa-z0-9-]+", text_lower))
+        missing = [w for w in words if w not in lex_map and len(w) <= 40]
+
+        if missing and shutil.which("espeak"):
+            updated = False
+            for w in missing:
+                try:
+                    res = subprocess.run(["espeak", "-v", "ru", "-q", "--ipa", w], capture_output=True, text=True, timeout=2)
+                    ipa = unicodedata.normalize("NFD", res.stdout.strip())
+                    chars = [ch for ch in ipa if ch in valid_tokens]
+                    if chars:
+                        lex_map[w] = " ".join(chars)
+                        updated = True
+                except Exception:
+                    pass
+            if updated:
+                lex_path.write_text(
+                    "\n".join(f"{k} {v}" for k, v in sorted(lex_map.items())) + "\n",
+                    encoding="utf-8",
+                )
+                self._piper_tts = None
+
+        tts = getattr(self, "_piper_tts", None)
+        if tts is not None:
+            return tts
+
+        if not lex_path.is_file():
+            lex_path.write_text("привет p rʲ i vʲ ˈ e t\n", encoding="utf-8")
+
         tts_config = sherpa_onnx.OfflineTtsConfig(
             model=sherpa_onnx.OfflineTtsModelConfig(
                 vits=sherpa_onnx.OfflineTtsVitsModelConfig(
                     model=str(model_p),
+                    lexicon=str(lex_path),
                     tokens=str(tokens_p),
-                    data_dir=str(data_dir),
                 ),
                 num_threads=4,
                 debug=False,
@@ -603,12 +649,13 @@ class VoiceEngine:
                 out_wav = os.path.join(tmp_dir, "ginist_piper_tts.wav")
 
                 try:
-                    tts = self._get_piper_tts()
+                    low_clean = clean.lower()
+                    tts = self._prepare_piper_with_lexicon(low_clean)
                     if tts is not None and not MUTE_EVENT.is_set():
                         import wave, array
-                        chunks = [c.strip() for c in re.split(r"(?<=[.!?])\s+", clean) if c.strip()]
+                        chunks = [c.strip() for c in re.split(r"(?<=[.!?])\s+", low_clean) if c.strip()]
                         if not chunks:
-                            chunks = [clean]
+                            chunks = [low_clean]
                         for part in chunks:
                             if MUTE_EVENT.is_set():
                                 break
@@ -629,7 +676,6 @@ class VoiceEngine:
                     except Exception:
                         pass
 
-                # Резерв только если модель Piper не найдена: системный Android TTS
                 if not MUTE_EVENT.is_set() and shutil.which("termux-tts-speak"):
                     try:
                         self._audio_proc = subprocess.Popen(
@@ -646,7 +692,6 @@ class VoiceEngine:
                         pass
 
         threading.Thread(target=_worker, daemon=True).start()
-
 
 def pick_file_yazi(start_dir: str = None) -> str:
     try:
