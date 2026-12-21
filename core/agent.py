@@ -442,7 +442,7 @@ from core.env_detector import detect_environment
 from core.memory_engine import MemoryEngine
 from core.voice_ui import (
     CONSOLE, HAS_RICH, VoiceEngine, smart_readline,
-    watch_interrupt_keys, STOP_GEN_EVENT, pick_file_yazi
+    watch_interrupt_keys, STOP_GEN_EVENT, pick_file_yazi, ThinkingSpinner
 )
 from skills.fs_bridge import FSBridge
 from skills.net_autonomy import NetAutonomy
@@ -1144,14 +1144,19 @@ class GiNiStAgent:
 
         STOP_GEN_EVENT.clear()
         done_evt = threading.Event()
+        spin_status = {"text": ""}
+        spinner = ThinkingSpinner(spin_status)
+        spinner.start()
         watcher = threading.Thread(target=watch_interrupt_keys, args=(self.voice, done_evt), daemon=True)
         watcher.start()
         try:
             reply = self._call_llm(text, file_path=file_path)
-            if not STOP_GEN_EVENT.is_set():
+            if not STOP_GEN_EVENT.is_set() and "[EXEC:" in reply:
+                spin_status["text"] = "Выполняю системную команду и анализирую вывод"
                 reply = self._exec_shell_loop(text, reply)
         finally:
             done_evt.set()
+            spinner.stop()
 
         self.mem.log_turn(self.session_id, text, reply)
         return reply

@@ -841,19 +841,30 @@ def watch_interrupt_keys(voice_engine, done_evt: threading.Event):
                 pass
 
 class ThinkingSpinner:
-    def __init__(self, status_ref: dict):
-        self.status_ref = status_ref
+    STAGES = [
+        "Думаю и анализирую запрос",
+        "Сверяюсь с памятью и контекстом",
+        "Читаю источники и проверяю факты",
+        "Формулирую точный ответ",
+    ]
+
+    def __init__(self, status_ref: dict = None):
+        self.status_ref = status_ref or {}
         self._stop = threading.Event()
         self._thread = None
 
     def _draw_bottom(self, idx: int, elapsed: float):
         spin = SPINNER_FRAMES[idx % len(SPINNER_FRAMES)]
-        label = self.status_ref.get("text", "Думаю и генерирую ответ")
+        custom = self.status_ref.get("text")
+        if custom:
+            label = custom
+        else:
+            stage_idx = int(elapsed // 2.2) % len(self.STAGES)
+            label = self.STAGES[stage_idx]
         cols = max(20, _term_cols() - 1)
-        row_b = _visible_bottom_row()
         raw = f"{spin}  {label}... {elapsed:04.1f}с"
         line = _fit_line(raw, cols)
-        seq = f"7[2K[1;32m{line}[0m8"
+        seq = f"\r\033[2K\033[1;32m{line}\033[0m"
         try:
             os.write(1, seq.encode("utf-8", errors="ignore"))
         except Exception:
@@ -862,7 +873,7 @@ class ThinkingSpinner:
     def start(self):
         self._stop.clear()
         try:
-            os.write(1, b"[?25l")
+            os.write(1, b"\033[?25l")
         except Exception:
             pass
         self._draw_bottom(0, 0.0)
@@ -871,7 +882,7 @@ class ThinkingSpinner:
             idx = 1
             t0 = time.time()
             while not self._stop.is_set():
-                self._stop.wait(0.08)
+                self._stop.wait(0.1)
                 if self._stop.is_set():
                     break
                 self._draw_bottom(idx, time.time() - t0)
@@ -884,12 +895,7 @@ class ThinkingSpinner:
         self._stop.set()
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=0.35)
-        row_b = _visible_bottom_row()
-        seq = f"7[2K8[?25h"
         try:
-            os.write(1, seq.encode("utf-8", errors="ignore"))
+            os.write(1, b"\r\033[2K\033[?25h")
         except Exception:
             pass
-
-# GINIST_MUTE_ALIAS_V1
-_ginist_toggle_audio_mute_v5 = _ginist_toggle_audio_mute_v10
