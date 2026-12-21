@@ -117,6 +117,7 @@ def cmd_run():
     if cmd_build() != 0:
         print("[GUARD]: Обнаружена поломка перед запуском! Выполняю авто-откат...")
         cmd_rollback()
+    subprocess.run(["pkill", "-9", "-x", "mpv"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if shutil.which("termux-wake-lock"):
         subprocess.run(["termux-wake-lock"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     rows = shutil.get_terminal_size((80, 24)).lines
@@ -128,6 +129,7 @@ def cmd_run():
         except KeyboardInterrupt:
             return 130
     finally:
+        subprocess.run(["pkill", "-9", "-x", "mpv"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         _stty_sane()
         os.write(1, b"\033[2J\033[3J\033[H")
         if shutil.which("termux-wake-unlock"):
