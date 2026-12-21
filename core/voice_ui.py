@@ -653,12 +653,19 @@ def smart_readline(voice: VoiceEngine, attached_ref: dict) -> str:
                 if select.select([sys.stdin], [], [], 0.04)[0]:
                     seq = os.read(fd, 4)
                 if not seq:
-                    state = _ginist_ui_toggle_mute()
-                    if state is True:
-                        sys.stdout.write("\r\033[2K\033[33m🔇 Пауза / Мьют (ESC — продолжить)\033[0m\r\n")
-                        sys.stdout.flush()
-                    elif state is False:
-                        sys.stdout.write("\r\033[2K\033[32m▶ Воспроизведение возобновлено\033[0m\r\n")
+                    pg = subprocess.run(["pgrep", "-x", "mpv"], capture_output=True, text=True)
+                    if pg.returncode == 0 and pg.stdout.strip():
+                        tmp_d = os.environ.get("TMPDIR", "/data/data/com.termux/files/usr/tmp")
+                        flag_p = os.path.join(tmp_d, "ginist_mpv_paused.flag")
+                        next_p = not os.path.exists(flag_p)
+                        if next_p:
+                            open(flag_p, "w").close()
+                            subprocess.run(["pkill", "-STOP", "-x", "mpv"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                            sys.stdout.write("\r\033[2K\033[33m🔇 Пауза / Мьют (ESC — продолжить)\033[0m\r\n")
+                        else:
+                            os.remove(flag_p)
+                            subprocess.run(["pkill", "-CONT", "-x", "mpv"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                            sys.stdout.write("\r\033[2K\033[32m▶ Воспроизведение возобновлено\033[0m\r\n")
                         sys.stdout.flush()
                     else:
                         voice.stop_audio()
