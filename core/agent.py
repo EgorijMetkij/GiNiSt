@@ -771,7 +771,7 @@ class GiNiStAgent:
             size = os.path.getsize(file_path)
             if size <= 15 * 1024 * 1024:
                 b64 = base64.b64encode(Path(file_path).read_bytes()).decode("ascii")
-                parts.append((_ginist_build_attachment_part(attached_path) if "attached_path" in locals() else _ginist_build_attachment_part(att_path) if "att_path" in locals() else {"text": "[Вложение]"}))
+                parts.append(_ginist_build_attachment_part(file_path))
         return parts
 
     def _choose_models(self, prompt: str, has_file: bool) -> list:
@@ -806,12 +806,21 @@ class GiNiStAgent:
         return ""
 
     def _system_vpn_active(self) -> bool:
-        """Признак системного VPN Android: наличие tun-интерфейса."""
+        """Признак системного VPN Android: наличие tun/wg интерфейса без root."""
         try:
-            from pathlib import Path as _P
-            return any(x.name.startswith('tun') for x in _P('/sys/class/net').iterdir())
+            if any(n.startswith(("tun", "wg", "awg", "ppp", "tap", "utun")) for n in os.listdir("/sys/class/net")):
+                return True
         except Exception:
-            return False
+            pass
+        try:
+            import urllib.request as _ur
+            req = _ur.Request("https://googleapis.com", method="HEAD")
+            with _ur.urlopen(req, timeout=1.5):
+                return True
+        except Exception as e:
+            if getattr(e, "code", None) in (200, 400, 403, 404, 405):
+                return True
+        return False
 
     def _ensure_proxy_up(self) -> int:
         # Если системный VPN уже поднят — sing-box не поднимаем, идём напрямую
@@ -872,7 +881,7 @@ class GiNiStAgent:
             proxy_url = f"http://127.0.0.1:{active_port}"  # GINIST_PROXY_HTTP_V1
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url}))
         else:
-            opener = urllib.request.build_opener()
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
         parts = [{"text": prompt}]
         if file_path and os.path.isfile(file_path):
@@ -881,7 +890,7 @@ class GiNiStAgent:
                 mime, _ = mimetypes.guess_type(file_path)
                 mime = mime or "application/octet-stream"
                 raw_b64 = base64.b64encode(Path(file_path).read_bytes()).decode("ascii")
-                parts.append((_ginist_build_attachment_part(attached_path) if "attached_path" in locals() else _ginist_build_attachment_part(att_path) if "att_path" in locals() else {"text": "[Вложение]"}))
+                parts.append(_ginist_build_attachment_part(file_path))
             except Exception as e:
                 parts.append({"text": f"[Не удалось прикрепить файл {file_path}: {e}]"})
 
@@ -908,7 +917,7 @@ class GiNiStAgent:
 
             def _do_req():
                 try:
-                    with opener.open(req, timeout=45) as resp:
+                    with opener.open(req, timeout=25) as resp:
                         data = json.loads(resp.read().decode("utf-8"))
                         box["ans"] = data["candidates"][0]["content"]["parts"][0]["text"].strip()
                 # GINIST_400_DIAG_V1

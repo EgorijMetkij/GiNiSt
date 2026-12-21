@@ -1,3 +1,4 @@
+import os as _os_au
 """GiNiSt: аудио-утилиты."""
 import os, re, json, shutil, subprocess
 
@@ -320,11 +321,11 @@ def _ginist_find_audio_target(query_words: list) -> str:
 def _ginist_launch_audio_bg(target: str) -> tuple:
     _ginist_stop_audio_v4()
     play_uri = _ginist_extract_stream_url(target)
-    log_path = "/tmp/ginist_mpv.log"
+    log_path = _os_au.path.join(_os_au.environ.get("TMPDIR", "/data/data/com.termux/files/usr/tmp"), "ginist_mpv.log")
     env = _os_au.environ.copy()
     if _sh_au.which("mpv"):
         for ao in ("opensles", "aaudio", "auto"):
-            cmd = ["mpv", "--no-video", f"--input-ipc-server={os.path.join(os.environ.get('TMPDIR', '/tmp'), 'ginist_mpv.sock')}", "--no-terminal", f"--ao={ao}", play_uri]
+            cmd = ["mpv", "--no-video", f"--input-ipc-server={_os_au.path.join(_os_au.environ.get('TMPDIR', '/tmp'), 'ginist_mpv.sock')}", "--no-terminal", f"--ao={ao}", play_uri]
             try:
                 log_f = open(log_path, "w", encoding="utf-8")
                 proc = _sub_au.Popen(
