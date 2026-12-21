@@ -913,8 +913,8 @@ class GiNiStAgent:
         return base
 
     def _call_llm(self, prompt: str, file_path: str = None) -> str:
-        api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-        if not api_key:
+        api_key = ""
+        if True:
             for env_file in [Path.home() / ".env", Path.home() / ".bashrc", Path.home() / ".zshrc"]:
                 if env_file.is_file():
                     for line in env_file.read_text(encoding="utf-8", errors="ignore").splitlines():

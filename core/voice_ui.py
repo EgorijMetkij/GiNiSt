@@ -715,7 +715,9 @@ def smart_readline(voice: VoiceEngine, attached_ref: dict) -> str:
                 b_all = ch
                 if ch[0] >= 0xC0:
                     need = 1 if ch[0] < 0xE0 else (2 if ch[0] < 0xF0 else 3)
-                    b_all += os.read(fd, need)
+                    for _ in range(need):
+                        if select.select([sys.stdin], [], [], 0.03)[0]:
+                            b_all += os.read(fd, 1)
                 char = b_all.decode("utf-8", errors="ignore")
                 if char and char.isprintable():
                     buf.append(char)
@@ -726,6 +728,7 @@ def smart_readline(voice: VoiceEngine, attached_ref: dict) -> str:
 
 
 def watch_interrupt_keys(voice_engine, done_evt: threading.Event):
+    return
     if not sys.stdin.isatty():
         return
     fd = sys.stdin.fileno()
