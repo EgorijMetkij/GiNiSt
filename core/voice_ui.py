@@ -613,7 +613,7 @@ class VoiceEngine:
                             os.remove(out_wav)
                         except Exception:
                             pass
-                    if self._synth_gemini_wav(clean[:2000], out_wav):
+                    if self._synth_gemini_wav(clean[:650], out_wav):
                         if not MUTE_EVENT.is_set():
                             _play_file(out_wav)
                         return
