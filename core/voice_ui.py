@@ -494,6 +494,7 @@ class VoiceEngine:
                     sample_rate=16000,
                     feature_dim=64,
                     decoding_method="greedy_search",
+                    model_type="nemo_transducer",
                     debug=False,
                 )
                 self._gigaam_rec = rec
