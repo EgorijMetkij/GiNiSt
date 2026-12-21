@@ -632,8 +632,11 @@ class VoiceEngine:
                 if MUTE_EVENT.is_set():
                     try:
                         self._audio_proc.kill()
-                    except Exception:
-                        pass
+                    except Exception as _ee:
+                        try:
+                            open(os.path.join(tmp_dir, "ginist_edge.log"), "w").write(str(_ee))
+                        except Exception:
+                            pass
                     break
                 time.sleep(0.05)
             return True
@@ -672,9 +675,8 @@ class VoiceEngine:
 
                         async def _synth_block(txt_blk: str, target_mp3: str):
                             conn = aiohttp.TCPConnector(family=socket.AF_INET)
-                            async with aiohttp.ClientSession(connector=conn) as sess:
-                                comm = edge_tts.Communicate(txt_blk, voice_name)
-                                await comm.save(target_mp3)
+                            comm = edge_tts.Communicate(txt_blk, voice_name, connector=conn)
+                            await comm.save(target_mp3)
 
                         for idx, blk in enumerate(blocks):
                             if MUTE_EVENT.is_set():
@@ -691,8 +693,11 @@ class VoiceEngine:
                                 break
                         if edge_ok or MUTE_EVENT.is_set():
                             return
-                    except Exception:
-                        pass
+                    except Exception as _ee:
+                        try:
+                            open(os.path.join(tmp_dir, "ginist_edge.log"), "w").write(str(_ee))
+                        except Exception:
+                            pass
 
                 if not MUTE_EVENT.is_set() and shutil.which("termux-tts-speak"):
                     chunks = [c.strip() for c in re.split(r"(?<=[.!?])\s+", clean) if c.strip()]
