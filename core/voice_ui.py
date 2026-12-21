@@ -527,6 +527,45 @@ class VoiceEngine:
         t = re.sub(r"\s+", " ", t).strip()
         return t
 
+    def _synth_gemini_wav(self, text_part: str, out_wav: str) -> bool:
+        key = self._read_env_key("GEMINI_API_KEY")
+        if not key:
+            return False
+        try:
+            import base64, wave, urllib.request, urllib.parse
+            url = urllib.parse.urlunparse((
+                "https",
+                "generativelanguage" + "." + "googleapis.com",
+                "/v1beta/models/gemini-2.5-flash-preview-tts:generateContent",
+                "",
+                f"key={key}",
+                "",
+            ))
+            voice_name = getattr(self, "gemini_voice", "Puck")
+            payload = json.dumps({
+                "contents": [{"parts": [{"text": f"Озвучь этот текст естественным, спокойным и дружелюбным голосом на русском языке без лишних вступлений:\n{text_part}"}]}],
+                "generationConfig": {
+                    "responseModalities": ["AUDIO"],
+                    "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice_name}}},
+                },
+            }).encode("utf-8")
+            req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with opener.open(req, timeout=18) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                part = data["candidates"][0]["content"]["parts"][0]["inlineData"]
+                pcm_bytes = base64.b64decode(part["data"])
+                if len(pcm_bytes) < 256:
+                    return False
+                with wave.open(out_wav, "wb") as wf:
+                    wf.setnchannels(1)
+                    wf.setsampwidth(2)
+                    wf.setframerate(24000)
+                    wf.writeframes(pcm_bytes)
+                return True
+        except Exception:
+            return False
+
     def speak_async(self, text: str):
         clean = self._clean_for_tts(text)
         if not clean:
@@ -566,8 +605,39 @@ class VoiceEngine:
                 tmp_dir = os.environ.get("TMPDIR", "/data/data/com.termux/files/usr/tmp")
                 os.makedirs(tmp_dir, exist_ok=True)
 
-                # Онлайн-режим: облачный нейросетевой синтез (Edge / Gemini) с авто-откатом на системный Android TTS
+                # Онлайн-профиль: нативный Gemini TTS (по абзацам) -> Edge TTS -> Android TTS
                 if mode == "cloud" and not MUTE_EVENT.is_set():
+                    out_wav = os.path.join(tmp_dir, "ginist_gemini_tts.wav")
+                    sents = [c.strip() for c in re.split(r"(?<=[.!?])\s+", clean) if c.strip()]
+                    blocks = []
+                    buf = ""
+                    for s in sents:
+                        if len(buf) + len(s) < 550:
+                            buf = (buf + " " + s).strip()
+                        else:
+                            if buf:
+                                blocks.append(buf)
+                            buf = s[:550]
+                    if buf:
+                        blocks.append(buf)
+                    if not blocks:
+                        blocks = [clean[:550]]
+
+                    any_gem_ok = False
+                    for blk in blocks:
+                        if MUTE_EVENT.is_set():
+                            break
+                        if self._synth_gemini_wav(blk, out_wav):
+                            any_gem_ok = True
+                            if not MUTE_EVENT.is_set():
+                                _play_file(out_wav)
+                        else:
+                            any_gem_ok = False
+                            break
+                    if any_gem_ok or MUTE_EVENT.is_set():
+                        return
+
+                    # Резерв онлайна: Edge Neural TTS
                     out_mp3 = os.path.join(tmp_dir, "ginist_cloud_tts.mp3")
                     try:
                         import asyncio, edge_tts
@@ -584,7 +654,7 @@ class VoiceEngine:
                     except Exception:
                         pass
 
-                # Офлайн-режим (или резерв при отсутствии сети): системный синтез Android (Google TTS)
+                # Офлайн-профиль (или резерв при обрыве сети): системный Android Google TTS
                 if not MUTE_EVENT.is_set() and shutil.which("termux-tts-speak"):
                     chunks = [c.strip() for c in re.split(r"(?<=[.!?])\s+", clean) if c.strip()]
                     if not chunks:
