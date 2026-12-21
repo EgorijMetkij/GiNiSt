@@ -407,7 +407,7 @@ class VoiceEngine:
                 ""
             ))
             req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
-            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            opener = self._get_gemini_opener()
             with opener.open(req, timeout=15) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
                 out = data["candidates"][0]["content"]["parts"][0]["text"].strip().strip('"')
@@ -527,44 +527,70 @@ class VoiceEngine:
         t = re.sub(r"\s+", " ", t).strip()
         return t
 
+    def _get_gemini_opener(self):
+        import socket, urllib.request
+        for port in (10808, 10809, 7890):
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=0.25):
+                    px = f"socks5h://127.0.0.1:{port}"
+                    return urllib.request.build_opener(urllib.request.ProxyHandler({"http": px, "https": px}))
+            except Exception:
+                pass
+        return urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
     def _synth_gemini_wav(self, text_part: str, out_wav: str) -> bool:
         key = self._read_env_key("GEMINI_API_KEY")
         if not key:
             return False
-        try:
-            import base64, wave, urllib.request, urllib.parse
-            url = urllib.parse.urlunparse((
-                "https",
-                "generativelanguage" + "." + "googleapis.com",
-                "/v1beta/models/gemini-2.5-flash-preview-tts:generateContent",
-                "",
-                f"key={key}",
-                "",
-            ))
-            voice_name = getattr(self, "gemini_voice", "Puck")
-            payload = json.dumps({
-                "contents": [{"parts": [{"text": f"Озвучь этот текст естественным, спокойным и дружелюбным голосом на русском языке без лишних вступлений:\n{text_part}"}]}],
-                "generationConfig": {
-                    "responseModalities": ["AUDIO"],
-                    "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice_name}}},
-                },
-            }).encode("utf-8")
-            req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
-            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            with opener.open(req, timeout=18) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                part = data["candidates"][0]["content"]["parts"][0]["inlineData"]
-                pcm_bytes = base64.b64decode(part["data"])
-                if len(pcm_bytes) < 256:
-                    return False
-                with wave.open(out_wav, "wb") as wf:
-                    wf.setnchannels(1)
-                    wf.setsampwidth(2)
-                    wf.setframerate(24000)
-                    wf.writeframes(pcm_bytes)
-                return True
-        except Exception:
-            return False
+        import base64, urllib.request, urllib.parse
+        url = urllib.parse.urlunparse((
+            "https",
+            "generativelanguage" + "." + "googleapis.com",
+            "/v1beta/models/gemini-2.5-flash-preview-tts:generateContent",
+            "",
+            f"key={key}",
+            "",
+        ))
+        voice_name = getattr(self, "gemini_voice", "Puck")
+        payload = json.dumps({
+            "contents": [{"parts": [{"text": f"Прочитай вслух этот текст естественным, спокойным голосом на русском языке:\n{text_part}"}]}],
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice_name}}},
+            },
+        }).encode("utf-8")
+        opener = self._get_gemini_opener()
+        tmp_dir = os.environ.get("TMPDIR", "/data/data/com.termux/files/usr/tmp")
+        log_f = os.path.join(tmp_dir, "ginist_gem_tts.log")
+
+        for attempt in range(2):
+            if MUTE_EVENT.is_set():
+                return False
+            try:
+                req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+                with opener.open(req, timeout=30) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                    parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                    pcm_bytes = b""
+                    for p in parts:
+                        if isinstance(p, dict) and "inlineData" in p and p["inlineData"].get("data"):
+                            pcm_bytes = base64.b64decode(p["inlineData"]["data"])
+                            break
+                    if len(pcm_bytes) < 256:
+                        raise ValueError("Пустой inlineData от Gemini TTS")
+                    with wave.open(out_wav, "wb") as wf:
+                        wf.setnchannels(1)
+                        wf.setsampwidth(2)
+                        wf.setframerate(24000)
+                        wf.writeframes(pcm_bytes)
+                    return True
+            except Exception as e:
+                try:
+                    open(log_f, "w", encoding="utf-8").write(f"attempt={attempt+1} err={e}\n")
+                except Exception:
+                    pass
+                time.sleep(1.2)
+        return False
 
     def speak_async(self, text: str):
         clean = self._clean_for_tts(text)
