@@ -428,15 +428,16 @@ class VoiceEngine:
     def _stt_gemini(self, wav_path: str) -> str:
         key = self._read_env_key("GEMINI_API_KEY")
         if not key or not os.path.isfile(wav_path):
+            self.last_stt_debug = "Gemini STT: нет ключа или файла"
             return ""
         try:
-            import base64, urllib.request
+            import base64, urllib.request, urllib.parse
             b64 = base64.b64encode(Path(wav_path).read_bytes()).decode("ascii")
             prompt = (
                 "Транскрибируй эту голосовую команду на русском языке дословно. "
                 "Контекст: голосовой ассистент GiNiSt в Termux (команды: играй, включи, радио, Кузбасс FM, погода, "
-                "курс валют, прочитай репозиторий, запомни, файлы, статус). "
-                "Верни ТОЛЬКО распознанный текст без кавычек, комментариев и пояснений."
+                "курс валют, прочитай репозиторий, запомни, файлы, статус, проверка связи). "
+                "Верни ТОЛЬКО распознанный текст без кавычек и комментариев."
             )
             payload = json.dumps({
                 "contents": [{
@@ -447,13 +448,25 @@ class VoiceEngine:
                 }],
                 "generationConfig": {"temperature": 0.0}
             }).encode("utf-8")
-            url = "https://generativelanguage" + "about:sanitized" + key
+            url = urllib.parse.urlunparse((
+                "https",
+                "googleapis.com",
+                "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+                "",
+                f"key={key}",
+                ""
+            ))
             req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
             with opener.open(req, timeout=15) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
-                return data["candidates"][0]["content"]["parts"][0]["text"].strip().strip('"')
-        except Exception:
+                out = data["candidates"][0]["content"]["parts"][0]["text"].strip().strip('"')
+                if out:
+                    self.last_stt_debug = "Gemini Audio OK"
+                return out
+        except Exception as e:
+            self.last_stt_debug = f"Gemini STT err: {e}"
+            print(f"[STT Fallback -> Local] {self.last_stt_debug}")
             return ""
 
     def _stt_groq(self, wav_path: str) -> str:
