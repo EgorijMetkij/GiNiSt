@@ -381,7 +381,7 @@ class VoiceEngine:
             return ""
 
         eng = getattr(self, "stt_engine", "gemini")
-        labels = {"gemini": "Gemini Audio", "groq": "Groq Whisper", "local": "Whisper Local"}
+        labels = {"gemini": "Gemini Audio", "gigaam": "GigaAM Offline", "local": "Whisper Local"}
         self._status_line(f"⠙  Распознавание ({labels.get(eng, eng)})...")
         text = self._transcribe_audio(wav_file)
         self._status_line("")
@@ -419,8 +419,8 @@ class VoiceEngine:
             txt = self._stt_gemini(wav_path)
             if txt:
                 return txt
-        elif eng == "groq":
-            txt = self._stt_groq(wav_path)
+        elif eng == "gigaam":
+            txt = self._stt_gigaam(wav_path)
             if txt:
                 return txt
         return self._stt_whisper(wav_path)
@@ -469,28 +469,41 @@ class VoiceEngine:
             print(f"[STT Fallback -> Local] {self.last_stt_debug}")
             return ""
 
-    def _stt_groq(self, wav_path: str) -> str:
-        key = self._read_env_key("GROQ_API_KEY")
-        if not key or not os.path.isfile(wav_path) or not shutil.which("curl"):
+    def _stt_gigaam(self, wav_path: str) -> str:
+        model_dir = Path.home() / "models/gigaam"
+        model_onnx = model_dir / "model.int8.onnx"
+        if not model_onnx.is_file():
+            model_onnx = model_dir / "model.onnx"
+        tokens_txt = model_dir / "tokens.txt"
+        if not model_onnx.is_file() or not tokens_txt.is_file():
+            self.last_stt_debug = "GigaAM: не найдены файлы модели в ~/models/gigaam"
+            print(f"[STT Fallback -> Whisper] {self.last_stt_debug}")
             return ""
         try:
-            res = subprocess.run(
-                [
-                    "curl", "-s", "-m", "15",
-                    "https://api.groq" + ".com/openai/v1/audio/transcriptions",
-                    "-H", f"Authorization: Bearer {key}",
-                    "-F", f"file=@{wav_path}",
-                    "-F", "model=whisper-large-v3-turbo",
-                    "-F", "language=ru",
-                    "-F", "prompt=GiNiSt, Termux, Кузбасс FM, репозитории, погода, курс валют",
-                    "-F", "response_format=json",
-                ],
-                capture_output=True, text=True, timeout=16
-            )
-            if res.returncode == 0 and res.stdout.strip().startswith("{"):
-                return json.loads(res.stdout).get("text", "").strip()
-        except Exception:
-            pass
+            import wave, array, sherpa_onnx
+            rec = getattr(self, "_gigaam_rec", None)
+            if rec is None:
+                rec = sherpa_onnx.OfflineRecognizer.from_nemo_ctc(
+                    model=str(model_onnx),
+                    tokens=str(tokens_txt),
+                    num_threads=4,
+                    debug=False,
+                )
+                self._gigaam_rec = rec
+            with wave.open(wav_path, "rb") as wf:
+                sr = wf.getframerate()
+                raw = wf.readframes(wf.getnframes())
+            samples = [s / 32768.0 for s in array.array("h", raw)]
+            stream = rec.create_stream()
+            stream.accept_waveform(sr, samples)
+            rec.decode_stream(stream)
+            txt = stream.result.text.strip()
+            if txt:
+                self.last_stt_debug = "GigaAM Offline OK"
+                return txt
+        except Exception as e:
+            self.last_stt_debug = f"GigaAM err: {e}"
+            print(f"[STT Fallback -> Whisper] {self.last_stt_debug}")
         return ""
 
     def _stt_whisper(self, wav_path: str) -> str:

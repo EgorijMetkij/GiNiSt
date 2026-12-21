@@ -1193,7 +1193,7 @@ class GiNiStAgent:
     def _select_stt_engine(self):
         print("\nВыберите движок распознавания голоса (STT):")
         print("  [1] Gemini Audio (gemini-3.5-flash-lite — высокая точность, по умолчанию)")
-        print("  [2] Groq Whisper (whisper-large-v3-turbo — нужен GROQ_API_KEY)")
+        print("  [2] GigaAM v2 (Sherpa-ONNX — точный офлайн для русского языка)")
         print("  [3] Локальный Whisper.cpp (полностью офлайн)")
         try:
             choice = input("Ваш выбор [1/2/3, Enter = 1]: ").strip().lower()
@@ -1201,7 +1201,7 @@ class GiNiStAgent:
             choice = "1"
         mapping = {
             "": "gemini", "1": "gemini", "gemini": "gemini",
-            "2": "groq", "groq": "groq",
+            "2": "gigaam", "gigaam": "gigaam", "sherpa": "gigaam",
             "3": "local", "local": "local", "whisper": "local",
         }
         eng = mapping.get(choice, "gemini")
