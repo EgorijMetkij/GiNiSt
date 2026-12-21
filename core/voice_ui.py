@@ -450,7 +450,7 @@ class VoiceEngine:
             }).encode("utf-8")
             url = urllib.parse.urlunparse((
                 "https",
-                "googleapis.com",
+                "generativelanguage" + "." + "googleapis.com",
                 "/v1beta/models/gemini-3.5-flash-lite:generateContent",
                 "",
                 f"key={key}",
