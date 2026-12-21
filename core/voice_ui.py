@@ -332,9 +332,12 @@ class VoiceEngine:
 
         eng = getattr(self, "stt_engine", "gemini")
         labels = {"gemini": "Gemini Audio", "gigaam": "GigaAM Offline", "local": "Whisper Local"}
-        self._status_line(f"⠙  Распознавание ({labels.get(eng, eng)})...")
-        text = self._transcribe_audio(wav_file)
-        self._status_line("")
+        stt_spin = ThinkingSpinner({"text": f"Распознавание ({labels.get(eng, eng)})"})
+        stt_spin.start()
+        try:
+            text = self._transcribe_audio(wav_file)
+        finally:
+            stt_spin.stop()
 
         if not text:
             self.last_stt_debug = f"STT ({eng}) пусто (rms={rms:.1f})"
@@ -610,10 +613,20 @@ class VoiceEngine:
         MUTE_EVENT.clear()
 
         def _play_file(fpath: str):
-            player = "play-audio" if shutil.which("play-audio") else ("mpv" if shutil.which("mpv") else None)
-            if not player or not os.path.exists(fpath):
+            if not os.path.exists(fpath):
                 return False
-            cmd = [player, fpath] if player != "mpv" else [player, "--no-video", "--ao=opensles", fpath]
+            mpv_b = shutil.which("mpv")
+            if mpv_b:
+                cmd = [mpv_b, "--no-config", "--no-video", "--no-terminal", "--ao=opensles", fpath]
+            elif shutil.which("play-audio"):
+                shared_tmp = "/storage/emulated/0/Download/.ginist_tts_tmp.mp3"
+                try:
+                    shutil.copyfile(fpath, shared_tmp)
+                    cmd = ["play-audio", shared_tmp]
+                except Exception:
+                    cmd = ["play-audio", fpath]
+            else:
+                return False
             self._audio_proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             while self._audio_proc.poll() is None:
                 if MUTE_EVENT.is_set():
@@ -896,9 +909,10 @@ class ThinkingSpinner:
         cols = max(20, _term_cols() - 1)
         raw = f"{spin}  {label}... {elapsed:04.1f}с"
         line = _fit_line(raw, cols)
+        esc = chr(27)
+        seq = f"\r{esc}[2K{esc}[1;32m{line}{esc}[0m"
         try:
-            sys.stdout.write(f"\r\033[2K\033[1;32m{line}\033[0m")
-            sys.stdout.flush()
+            os.write(1, seq.encode("utf-8", errors="ignore"))
         except Exception:
             pass
 
@@ -923,8 +937,8 @@ class ThinkingSpinner:
         self._stop.set()
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=0.35)
+        esc = chr(27)
         try:
-            sys.stdout.write("\r\033[2K")
-            sys.stdout.flush()
+            os.write(1, f"\r{esc}[2K".encode("utf-8"))
         except Exception:
             pass
