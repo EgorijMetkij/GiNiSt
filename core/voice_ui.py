@@ -584,7 +584,7 @@ class VoiceEngine:
         MUTE_EVENT.clear()
 
         def _play_file(fpath: str):
-            player = "play-audio" if shutil.which("play-audio") else ("mpv" if shutil.which("mpv") else None)
+            player = "mpv" if shutil.which("mpv") else ("play-audio" if shutil.which("play-audio") else None)
             if not player or not os.path.exists(fpath):
                 return False
             cmd = [player, fpath] if player != "mpv" else [player, "--no-video", "--ao=opensles", fpath]
@@ -605,38 +605,17 @@ class VoiceEngine:
                 tmp_dir = os.environ.get("TMPDIR", "/data/data/com.termux/files/usr/tmp")
                 os.makedirs(tmp_dir, exist_ok=True)
 
-                # Онлайн-профиль: чисто нативный Gemini 2.5 Flash TTS (с упреждающей генерацией следующего фрагмента)
+                # Онлайн-профиль: единый запрос в Gemini 2.5 Flash TTS без дробления и обрывов
                 if mode == "cloud" and not MUTE_EVENT.is_set():
-                    from concurrent.futures import ThreadPoolExecutor
-                    sents = [c.strip() for c in re.split(r"(?<=[.!?])\s+", clean) if c.strip()]
-                    if not sents:
-                        sents = [clean]
-                    blocks = []
-                    buf = ""
-                    if len(clean) <= 750:
-                        blocks = [clean]
-                    else:
-                        first_part = sents[0][:300]
-                        rest_part = " ".join(sents[1:])[:1800]
-                        blocks = [first_part] + ([rest_part] if rest_part.strip() else [])
-
-                    any_gem_ok = False
-                    with ThreadPoolExecutor(max_workers=2) as pool:
-                        futures = [
-                            pool.submit(self._synth_gemini_wav, blk, os.path.join(tmp_dir, f"ginist_gem_tts_{idx}.wav"))
-                            for idx, blk in enumerate(blocks)
-                        ]
-                        for idx, fut in enumerate(futures):
-                            if MUTE_EVENT.is_set():
-                                break
-                            wav_p = os.path.join(tmp_dir, f"ginist_gem_tts_{idx}.wav")
-                            if fut.result():
-                                any_gem_ok = True
-                                if not MUTE_EVENT.is_set():
-                                    _play_file(wav_p)
-                            else:
-                                break
-                    if any_gem_ok or MUTE_EVENT.is_set():
+                    out_wav = os.path.join(tmp_dir, "ginist_gem_tts_full.wav")
+                    if os.path.exists(out_wav):
+                        try:
+                            os.remove(out_wav)
+                        except Exception:
+                            pass
+                    if self._synth_gemini_wav(clean[:2000], out_wav):
+                        if not MUTE_EVENT.is_set():
+                            _play_file(out_wav)
                         return
 
                 # Офлайн-профиль (или резерв при обрыве сети): системный Android Google TTS
