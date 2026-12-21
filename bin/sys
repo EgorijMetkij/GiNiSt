@@ -119,15 +119,17 @@ def cmd_run():
         cmd_rollback()
     if shutil.which("termux-wake-lock"):
         subprocess.run(["termux-wake-lock"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    rows = shutil.get_terminal_size((80, 24)).lines
+    os.write(1, ("\n" * int(rows * 1.5) + "\033[H\033[2J").encode())
     try:
         try:  # GINIST_SYS_INT_V1
             proc = subprocess.run([sys.executable, str(AGENT)])
             return proc.returncode
         except KeyboardInterrupt:
-            print("\n[SYS]: прервано сигналом — штатный выход.")
             return 130
     finally:
         _stty_sane()
+        os.write(1, b"\033[2J\033[3J\033[H")
         if shutil.which("termux-wake-unlock"):
             subprocess.run(["termux-wake-unlock"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
