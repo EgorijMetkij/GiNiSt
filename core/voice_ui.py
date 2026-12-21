@@ -447,7 +447,7 @@ class VoiceEngine:
                 }],
                 "generationConfig": {"temperature": 0.0}
             }).encode("utf-8")
-            url = f"https://googleapis.com{key}"
+            url = "https://generativelanguage" + "about:sanitized" + key
             req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
             with opener.open(req, timeout=15) as resp:
@@ -464,7 +464,7 @@ class VoiceEngine:
             res = subprocess.run(
                 [
                     "curl", "-s", "-m", "15",
-                    "https://groq.com",
+                    "https://api.groq" + ".com/openai/v1/audio/transcriptions",
                     "-H", f"Authorization: Bearer {key}",
                     "-F", f"file=@{wav_path}",
                     "-F", "model=whisper-large-v3-turbo",
