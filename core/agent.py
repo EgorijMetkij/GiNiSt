@@ -123,7 +123,6 @@ def _ginist_stop_audio() -> str:
     return "⏹ Воспроизведение остановлено." if was_active else "⏹ Плеер остановлен."
 
 def _ginist_toggle_mute_pause():
-    """Возвращает True (пауза/мьют), False (возобновлено) или None (не запущено в текущей сессии)."""
     global _SESSION_AUDIO_PAUSED
     if not _ginist_is_audio_playing():
         return None
@@ -144,11 +143,12 @@ def _ginist_toggle_mute_pause():
             ipc_ok = True
         except Exception:
             pass
-    if not ipc_ok and _SESSION_AUDIO_PID:
+    if _SESSION_AUDIO_PID:
         try:
             os.kill(int(_SESSION_AUDIO_PID), signal.SIGSTOP if next_paused else signal.SIGCONT)
         except Exception:
-            return None
+            if not ipc_ok:
+                return None
     _SESSION_AUDIO_PAUSED = next_paused
     return _SESSION_AUDIO_PAUSED
 
@@ -252,7 +252,6 @@ def _ginist_direct_audio_play_v9(raw_text):
                     stdin=subprocess.DEVNULL,
                     stdout=lf,
                     stderr=lf,
-                    start_new_session=True,
                 )
                 time.sleep(0.45)
                 if proc.poll() is None:
@@ -1344,6 +1343,7 @@ class GiNiStAgent:
             pass
         finally:
             self.voice.stop_audio()
+            _ginist_stop_audio()
             _ginist_stop_audio()
             summary = self.mem.finalize_session(self.session_id)
             if self.env.get("is_termux") and shutil.which("termux-wake-unlock"):
