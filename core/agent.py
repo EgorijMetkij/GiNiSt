@@ -1165,16 +1165,20 @@ class GiNiStAgent:
             choice = input("Ваш выбор [1/2/3, Enter = 1]: ").strip().lower()
         except (EOFError, KeyboardInterrupt):
             choice = "1"
-        if choice in ("2", "online", "gemini"):
+        if choice.startswith("2") or choice in ("online", "gemini"):
             self.voice.stt_engine = "gemini"
             self.voice.tts_mode = "cloud"
-        elif choice in ("3", "local", "whisper"):
+            print("[Профиль]: Онлайн (STT: Gemini Audio | TTS: Edge Neural)")
+        elif choice.startswith("3") or choice in ("local", "whisper"):
             self.voice.stt_engine = "local"
             self.voice.tts_mode = "android"
             self.voice.ensure_whisper_server()
+            print("[Профиль]: Резервный (STT: Whisper.cpp | TTS: Android Google)")
         else:
             self.voice.stt_engine = "gigaam"
             self.voice.tts_mode = "android"
+            print("[Профиль]: Офлайн (STT: GigaAM v2 | TTS: Android Google)")
+        time.sleep(0.4)
 
     def run_interactive(self):
         sys.stdout.write('\033[2J\033[H')
@@ -1188,7 +1192,7 @@ class GiNiStAgent:
 
         header = (
             f"GiNiSt + Voice Orchestrator | Среда: {self.env['env_type']} ({self.env['control_mode']}) | "
-            f"Ядер: {self.env['cpu_cores']} | Память: isolated SQLite | /help — команды"
+            f"Голос: {getattr(self.voice, 'stt_engine', 'gigaam')}+{getattr(self.voice, 'tts_mode', 'android')} | /stt — сменить | /help"
         )
         if HAS_RICH:
             CONSOLE.print(Panel(header, border_style="blue"))
