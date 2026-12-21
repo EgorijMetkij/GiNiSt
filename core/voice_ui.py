@@ -527,6 +527,42 @@ class VoiceEngine:
         t = re.sub(r"\s+", " ", t).strip()
         return t
 
+    def _get_piper_tts(self):
+        tts = getattr(self, "_piper_tts", None)
+        if tts is not None:
+            return tts
+        base = Path.home() / "models/piper/vits-piper-ru_RU-dmitri-medium"
+        if not base.is_dir():
+            cands = list((Path.home() / "models/piper").glob("vits-piper-*"))
+            if cands:
+                base = cands[0]
+        model_p = base / "ru_RU-dmitri-medium.onnx"
+        if not model_p.is_file():
+            onx = list(base.glob("*.onnx"))
+            if onx:
+                model_p = onx[0]
+        tokens_p = base / "tokens.txt"
+        data_dir = base / "espeak-ng-data"
+        if not (model_p.is_file() and tokens_p.is_file() and data_dir.is_dir()):
+            return None
+        import sherpa_onnx
+        tts_config = sherpa_onnx.OfflineTtsConfig(
+            model=sherpa_onnx.OfflineTtsModelConfig(
+                vits=sherpa_onnx.OfflineTtsVitsModelConfig(
+                    model=str(model_p),
+                    tokens=str(tokens_p),
+                    data_dir=str(data_dir),
+                ),
+                num_threads=4,
+                debug=False,
+                provider="cpu",
+            ),
+            max_num_sentences=1,
+        )
+        tts = sherpa_onnx.OfflineTts(tts_config)
+        self._piper_tts = tts
+        return tts
+
     def speak_async(self, text: str):
         clean = self._clean_for_tts(text)
         if not clean:
@@ -537,7 +573,6 @@ class VoiceEngine:
         except Exception:
             pass
 
-        # Нормализуем градусы, минусы и единицы скорости для чистого произношения Edge TTS
         clean = re.sub(r"([+-])\s*(\d+(?:[.,]\d+)?)\s*°\s*[СCcC]?", lambda m: ("минус " if m.group(1) == "-" else "плюс ") + m.group(2) + " градусов", clean)
         clean = re.sub(r"(\d+(?:[.,]\d+)?)\s*°\s*[СCcC]?", r"\1 градусов", clean)
         clean = clean.replace("м/с", "метров в секунду").replace("°", " градусов ").replace("+", "")
@@ -558,69 +593,57 @@ class VoiceEngine:
                     except Exception:
                         pass
                     break
-                time.sleep(0.06)
+                time.sleep(0.05)
             return True
 
         def _worker():
             with self._tts_lock:
                 tmp_dir = os.environ.get("TMPDIR", "/data/data/com.termux/files/usr/tmp")
                 os.makedirs(tmp_dir, exist_ok=True)
-                out_mp3 = os.path.join(tmp_dir, "ginist_edge_tts.mp3")
-                voice_name = getattr(self, "edge_voice", "ru-RU-DmitryNeural")
+                out_wav = os.path.join(tmp_dir, "ginist_piper_tts.wav")
 
-                edge_ok = False
-                if not MUTE_EVENT.is_set():
-                    try:
-                        import asyncio, edge_tts
-                        if os.path.exists(out_mp3):
-                            os.remove(out_mp3)
-                        async def _gen():
-                            comm = edge_tts.Communicate(clean[:2500], voice_name)
-                            await comm.save(out_mp3)
-                        asyncio.run(_gen())
-                        if os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 256:
-                            edge_ok = True
-                            if not MUTE_EVENT.is_set():
-                                _play_file(out_mp3)
-                    except Exception:
-                        edge_ok = False
-
-                if edge_ok or MUTE_EVENT.is_set():
-                    return
-
-                # Резервный офлайн Silero только если совсем нет сети
-                if not self.silero_path or not os.path.exists(self.silero_path):
-                    return
                 try:
-                    import torch
-                    if self._tts_model is None:
-                        imp = torch.package.PackageImporter(self.silero_path)
-                        self._tts_model = imp.load_pickle("tts_models", "model")
-                        self._tts_model.to(torch.device("cpu"))
+                    tts = self._get_piper_tts()
+                    if tts is not None and not MUTE_EVENT.is_set():
+                        import wave, array
+                        chunks = [c.strip() for c in re.split(r"(?<=[.!?])\s+", clean) if c.strip()]
+                        if not chunks:
+                            chunks = [clean]
+                        for part in chunks:
+                            if MUTE_EVENT.is_set():
+                                break
+                            audio = tts.generate(part[:600], sid=0, speed=1.05)
+                            if MUTE_EVENT.is_set() or not audio.samples:
+                                break
+                            pcm = array.array("h", [max(-32768, min(32767, int(s * 32767.0))) for s in audio.samples])
+                            with wave.open(out_wav, "wb") as wf:
+                                wf.setnchannels(1)
+                                wf.setsampwidth(2)
+                                wf.setframerate(audio.sample_rate)
+                                wf.writeframes(pcm.tobytes())
+                            _play_file(out_wav)
+                        return
+                except Exception as e:
+                    try:
+                        open(os.path.join(tmp_dir, "ginist_piper_err.log"), "w").write(str(e))
+                    except Exception:
+                        pass
 
-                    chunks = [c.strip() for c in re.split(r"(?<=[.!?])\s+", clean) if c.strip()]
-                    merged = []
-                    buf = ""
-                    for c in chunks:
-                        if len(buf) + len(c) < 300:
-                            buf = (buf + " " + c).strip()
-                        else:
-                            if buf:
-                                merged.append(buf)
-                            buf = c[:300]
-                    if buf:
-                        merged.append(buf)
-
-                    out_wav = os.path.join(tmp_dir, "ginist_tts.wav")
-                    for part in merged:
-                        if MUTE_EVENT.is_set():
-                            break
-                        self._tts_model.save_wav(text=part, speaker="eugene", sample_rate=48000, audio_path=out_wav)
-                        if MUTE_EVENT.is_set():
-                            break
-                        _play_file(out_wav)
-                except Exception:
-                    pass
+                # Резерв только если модель Piper не найдена: системный Android TTS
+                if not MUTE_EVENT.is_set() and shutil.which("termux-tts-speak"):
+                    try:
+                        self._audio_proc = subprocess.Popen(
+                            ["termux-tts-speak", "-l", "ru", clean[:1500]],
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                        )
+                        while self._audio_proc.poll() is None:
+                            if MUTE_EVENT.is_set():
+                                self._audio_proc.kill()
+                                break
+                            time.sleep(0.06)
+                    except Exception:
+                        pass
 
         threading.Thread(target=_worker, daemon=True).start()
 
