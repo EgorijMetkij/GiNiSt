@@ -350,9 +350,6 @@ class VoiceEngine:
         return text.strip()
 
     def _read_env_key(self, var_name: str) -> str:
-        val = os.environ.get(var_name, "").strip()
-        if val:
-            return val
         for env_p in (Path.home() / ".env", Path.home() / "ginist/.env"):
             if env_p.is_file():
                 for ln in env_p.read_text(encoding="utf-8", errors="ignore").splitlines():
@@ -367,6 +364,9 @@ class VoiceEngine:
         eng = getattr(self, "stt_engine", "gemini")
         if eng == "gemini":
             txt = self._stt_gemini(wav_path)
+            if txt:
+                return txt
+            txt = self._stt_gigaam(wav_path)
             if txt:
                 return txt
         elif eng == "gigaam":
