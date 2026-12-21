@@ -563,14 +563,21 @@ class VoiceEngine:
                         lex_map[sp[0]] = sp[1]
             self._piper_lex_map = lex_map
 
-        words = set(re.findall(r"[а-яёa-z0-9-]+", text_lower))
-        missing = [w for w in words if w not in lex_map and len(w) <= 40]
+        words = set(w.lower() for w in re.findall(r"\w+", text_lower) if not w.isdigit() and len(w) <= 40)
+        missing = [w for w in words if w not in lex_map]
 
         if missing and shutil.which("espeak"):
             updated = False
             for w in missing:
                 try:
-                    res = subprocess.run(["espeak", "-v", "ru", "-q", "--ipa", w], capture_output=True, text=True, timeout=2)
+                    res = subprocess.run(
+                        ["espeak", "-v", "ru", "-q", "--ipa", "--stdin"],
+                        input=w + "\n",
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        timeout=2,
+                    )
                     ipa = unicodedata.normalize("NFD", res.stdout.strip())
                     chars = [ch for ch in ipa if ch in valid_tokens]
                     if chars:
@@ -659,7 +666,15 @@ class VoiceEngine:
                         for part in chunks:
                             if MUTE_EVENT.is_set():
                                 break
-                            audio = tts.generate(part[:600], sid=0, speed=1.05)
+                            devnull = os.open(os.devnull, os.O_WRONLY)
+                            old_err = os.dup(2)
+                            try:
+                                os.dup2(devnull, 2)
+                                audio = tts.generate(part[:600], sid=0, speed=1.05)
+                            finally:
+                                os.dup2(old_err, 2)
+                                os.close(old_err)
+                                os.close(devnull)
                             if MUTE_EVENT.is_set() or not audio.samples:
                                 break
                             pcm = array.array("h", [max(-32768, min(32767, int(s * 32767.0))) for s in audio.samples])
