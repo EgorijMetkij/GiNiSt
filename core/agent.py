@@ -66,32 +66,108 @@ import json
 import time
 import random
 import shutil
+import signal
+import socket
 import subprocess
-try:
-    from core.memory_engine import _ginist_compact_context_v1, _ginist_get_compacted_summary_v1
-    _ginist_compact_context_v1()
-except Exception:
-    pass
-
 
 _GINIST_AUDIO_STATE = os.path.expanduser("~/.ginist_state/audio_player.json")
+_SESSION_AUDIO_ACTIVE = False
+_SESSION_AUDIO_PID = None
+_SESSION_AUDIO_PAUSED = False
 
-# --- GINIST FAST WEB & DIRECT GROUNDING V3 ---
+def _ginist_audio_alias_v9(q: str) -> str:
+    low = q.lower()
+    for bad in ('кузбат с афем', 'кузбат с фм', 'кузбас эфем', 'кузбас фм', 'кузбас афем', 'кузбас с фм'):
+        if bad in low:
+            q = re.sub(re.escape(bad), 'kuzbass-fm', q, flags=re.IGNORECASE)
+    return q
 
+def _ginist_mpv_sock_path() -> str:
+    tmp = os.environ.get("TMPDIR", "/data/data/com.termux/files/usr/tmp")
+    os.makedirs(tmp, exist_ok=True)
+    return os.path.join(tmp, "ginist_mpv.sock")
 
+def _ginist_is_audio_playing() -> bool:
+    global _SESSION_AUDIO_ACTIVE, _SESSION_AUDIO_PID
+    if not _SESSION_AUDIO_ACTIVE or not _SESSION_AUDIO_PID:
+        return False
+    try:
+        os.kill(int(_SESSION_AUDIO_PID), 0)
+        return True
+    except Exception:
+        _SESSION_AUDIO_ACTIVE = False
+        _SESSION_AUDIO_PID = None
+        return False
 
+def _ginist_stop_audio() -> str:
+    global _SESSION_AUDIO_ACTIVE, _SESSION_AUDIO_PID, _SESSION_AUDIO_PAUSED
+    was_active = _ginist_is_audio_playing()
+    if _SESSION_AUDIO_PID:
+        try:
+            os.kill(int(_SESSION_AUDIO_PID), signal.SIGCONT)
+            os.kill(int(_SESSION_AUDIO_PID), signal.SIGTERM)
+        except Exception:
+            pass
+    subprocess.run(["pkill", "-9", "-x", "mpv"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if shutil.which("termux-media-player"):
+        subprocess.run(["termux-media-player", "stop"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    sock_p = _ginist_mpv_sock_path()
+    if os.path.exists(sock_p):
+        try:
+            os.remove(sock_p)
+        except Exception:
+            pass
+    _SESSION_AUDIO_ACTIVE = False
+    _SESSION_AUDIO_PID = None
+    _SESSION_AUDIO_PAUSED = False
+    return "⏹ Воспроизведение остановлено." if was_active else "⏹ Плеер остановлен."
 
+def _ginist_toggle_mute_pause():
+    """Возвращает True (пауза/мьют), False (возобновлено) или None (не запущено в текущей сессии)."""
+    global _SESSION_AUDIO_PAUSED
+    if not _ginist_is_audio_playing():
+        return None
+    next_paused = not _SESSION_AUDIO_PAUSED
+    sock_p = _ginist_mpv_sock_path()
+    ipc_ok = False
+    if os.path.exists(sock_p):
+        try:
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s.settimeout(0.25)
+            s.connect(sock_p)
+            cmd = (
+                json.dumps({"command": ["set_property", "mute", next_paused]}) + "\n" +
+                json.dumps({"command": ["set_property", "pause", next_paused]}) + "\n"
+            ).encode("utf-8")
+            s.sendall(cmd)
+            s.close()
+            ipc_ok = True
+        except Exception:
+            pass
+    if not ipc_ok and _SESSION_AUDIO_PID:
+        try:
+            os.kill(int(_SESSION_AUDIO_PID), signal.SIGSTOP if next_paused else signal.SIGCONT)
+        except Exception:
+            return None
+    _SESSION_AUDIO_PAUSED = next_paused
+    return _SESSION_AUDIO_PAUSED
 
+def _ginist_extract_stream_url(file_path: str) -> str:
+    ext = os.path.splitext(file_path)[1].lower()
+    if ext not in (".pls", ".m3u", ".m3u8"):
+        return file_path
+    try:
+        with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                s = line.strip()
+                m = re.search(r"(https?://[^\s]+)", s)
+                if m:
+                    return m.group(1)
+    except Exception:
+        pass
+    return file_path
 
-
-def _ginist_translit_ru(text):
-    if isinstance(text, str):
-        _h2_out = handle_h2_command(text)
-        if _h2_out is not None:
-            return _h2_out
-    _web_res_v3 = _ginist_fast_web_lookup_v3(text)
-    if _web_res_v3:
-        return _web_res_v3
+def _ginist_translit_ru(text: str) -> str:
     table = {
         "а":"a","б":"b","в":"v","г":"g","д":"d","е":"e","ё":"e","ж":"zh","з":"z",
         "и":"i","й":"y","к":"k","л":"l","м":"m","н":"n","о":"o","п":"p","р":"r",
@@ -101,6 +177,7 @@ def _ginist_translit_ru(text):
     return "".join(table.get(ch, ch) for ch in text.lower())
 
 def _ginist_direct_audio_play_v9(raw_text):
+    global _SESSION_AUDIO_ACTIVE, _SESSION_AUDIO_PID, _SESSION_AUDIO_PAUSED
     raw_text = _ginist_audio_alias_v9(raw_text)
     if not isinstance(raw_text, str):
         return None
@@ -109,7 +186,7 @@ def _ginist_direct_audio_play_v9(raw_text):
         return None
     if re.match(r"^(/stop|стоп|останови(\s+(музыку|радио|воспроизведение|звук))?|выключи(\s+(музыку|радио|звук))?)$", low):
         return _ginist_stop_audio()
-    m = re.match(r"^(?:пожалуйста\s+)?(?:играй|играем|играть|проиграй|включи|включай|поставь|запусти|запусти)\s+(.+)$", low)
+    m = re.match(r"^(?:пожалуйста\s+)?(?:играй|играем|играть|проиграй|включи|включай|поставь|запусти)\s+(.+)$", low)
     if not m:
         return None
     target = m.group(1).strip()
@@ -163,54 +240,30 @@ def _ginist_direct_audio_play_v9(raw_text):
     title = os.path.basename(chosen)
     tmpdir = os.environ.get("TMPDIR", "/data/data/com.termux/files/usr/tmp")
     log_path = os.path.join(tmpdir, "ginist_audio.log")
+    sock_p = _ginist_mpv_sock_path()
 
     mpv_bin = shutil.which("mpv")
-    if mpv_bin and os.path.exists(mpv_bin):
-        try:
-            with open(mpv_bin, "rb") as bf:
-                head = bf.read(64)
-            if b"python" in head.lower() and not os.path.exists("/data/data/com.termux/files/usr/lib/libmpv.so"):
-                mpv_bin = None
-        except Exception:
-            pass
-
-    if shutil.which("termux-media-player"):
-        res = subprocess.run(["termux-media-player", "play", stream_target], capture_output=True, text=True)
-        if res.returncode == 0:
-            _ginist_save_audio_state({
-                "playing": True,
-                "paused": False,
-                "backend": "termux",
-                "title": title,
-                "target": stream_target
-            })
-            return f"▶ Запущено: {title}" + chr(10) + "(Пробел — стоп, ESC — пауза/мьют)"
-
     if mpv_bin:
-        try:
-            lf = open(log_path, "w")
-            proc = subprocess.Popen(
-                [mpv_bin, "--no-video", "--ao=opensles", stream_target],
-                stdin=subprocess.DEVNULL,
-                stdout=lf,
-                stderr=lf,
-                start_new_session=True
-            )
-            time.sleep(0.4)
-            if proc.poll() is None:
-                _ginist_save_audio_state({
-                    "playing": True,
-                    "paused": False,
-                    "backend": "mpv",
-                    "pid": proc.pid,
-                    "title": title,
-                    "target": stream_target
-                })
-                return f"▶ Запущено через mpv: {title}" + chr(10) + "(Пробел — стоп, ESC — пауза/мьют)"
-        except Exception:
-            pass
+        for ao in ("opensles", "aaudio", "auto"):
+            try:
+                lf = open(log_path, "w", encoding="utf-8")
+                proc = subprocess.Popen(
+                    [mpv_bin, "--no-video", "--no-terminal", f"--ao={ao}", f"--input-ipc-server={sock_p}", stream_target],
+                    stdin=subprocess.DEVNULL,
+                    stdout=lf,
+                    stderr=lf,
+                    start_new_session=True,
+                )
+                time.sleep(0.45)
+                if proc.poll() is None:
+                    _SESSION_AUDIO_ACTIVE = True
+                    _SESSION_AUDIO_PID = proc.pid
+                    _SESSION_AUDIO_PAUSED = False
+                    return f"▶ Запущено через mpv ({ao}): {title}\n(ESC — пауза/мьют, «стоп» — выключить)"
+            except Exception:
+                pass
 
-    return f"Не удалось запустить {title}. Установите termux-api (pkg install termux-api) или нативный mpv (pkg install mpv)."
+    return f"Не удалось запустить {title}. Проверьте установку mpv (pkg install mpv)."
 # === GINIST_DIRECT_AUDIO_END ===
 
 
@@ -1291,6 +1344,7 @@ class GiNiStAgent:
             pass
         finally:
             self.voice.stop_audio()
+            _ginist_stop_audio()
             summary = self.mem.finalize_session(self.session_id)
             if self.env.get("is_termux") and shutil.which("termux-wake-unlock"):
                 subprocess.run(["termux-wake-unlock"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

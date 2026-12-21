@@ -17,44 +17,6 @@ import subprocess
 from pathlib import Path
 
 # === GINIST_UI_AUDIO_KEYS_START ===
-
-def _ginist_toggle_audio_mute_v10():
-    import os, json, socket, subprocess
-    tmp_dir = os.environ.get('TMPDIR', '/data/data/com.termux/files/usr/tmp')
-    state_file = os.path.join(tmp_dir, 'ginist_audio_paused.flag')
-    sock_path = os.path.join(tmp_dir, 'ginist_mpv.sock')
-    is_paused = os.path.exists(state_file)
-    next_state = not is_paused
-    try:
-        if next_state:
-            open(state_file, 'w').close()
-        else:
-            if os.path.exists(state_file):
-                os.remove(state_file)
-    except Exception:
-        pass
-    if os.path.exists(sock_path):
-        try:
-            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            s.settimeout(0.2)
-            s.connect(sock_path)
-            msg1 = (json.dumps({'command': ['set_property', 'mute', next_state]}) + chr(10)).encode('utf-8')
-            msg2 = (json.dumps({'command': ['set_property', 'pause', next_state]}) + chr(10)).encode('utf-8')
-            s.sendall(msg1 + msg2)
-            s.close()
-        except Exception:
-            pass
-    try:
-        sig = '-STOP' if next_state else '-CONT'
-        subprocess.run(['pkill', sig, '-f', 'mpv'], capture_output=True)
-    except Exception:
-        pass
-    try:
-        subprocess.run(['termux-media-player', 'pause' if next_state else 'play'], capture_output=True)
-    except Exception:
-        pass
-    return next_state
-
 def _ginist_ui_check_audio_playing():
     try:
         from core.agent import _ginist_is_audio_playing
@@ -74,7 +36,10 @@ def _ginist_ui_toggle_mute():
         from core.agent import _ginist_toggle_mute_pause
         return _ginist_toggle_mute_pause()
     except Exception:
-        return False
+        return None
+
+_ginist_toggle_audio_mute_v10 = _ginist_ui_toggle_mute
+_ginist_toggle_audio_mute_v5 = _ginist_ui_toggle_mute
 # === GINIST_UI_AUDIO_KEYS_END ===
 
 
@@ -296,26 +261,6 @@ class VoiceEngine:
                 r, _, _ = select.select([sys.stdin], [], [], 0.1)
                 if r:
                     ch = os.read(fd, 1)
-                    if ch in (b'\x1b', '\x1b', 27):
-                        import select as _ginist_sel, subprocess as _ginist_sub
-                        _r, _, _ = _ginist_sel.select([fd], [], [], 0.045)
-                        if not _r:
-                            _mpv_up = False
-                            try:
-                                _pg = _ginist_sub.run(['pgrep', '-f', 'mpv'], capture_output=True, text=True)
-                                _mpv_up = bool(_pg.stdout.strip())
-                            except Exception:
-                                pass
-                            if _mpv_up:
-                                _is_m = _ginist_toggle_audio_mute_v5()
-                                _lbl = '\r\n\x1b[33m🔇 Пауза / Мьют (ESC — вернуть, Пробел — стоп)\x1b[0m\r\n' if _is_m else '\r\n\x1b[32m▶ Воспроизведение возобновлено\x1b[0m\r\n'
-                                os.write(1, _lbl.encode('utf-8'))
-                                continue
-                    # GINIST_ESC_KILL_TTS: остановка озвучки по ESC без потери ввода
-                    if ch == "\x1b":
-                        import subprocess as _sp
-                        for _proc in ("play", "aplay", "mpv", "ffplay", "paplay"):
-                            _sp.run(["pkill", "-9", "-x", _proc], stdout=_sp.DEVNULL, stderr=_sp.DEVNULL)
                     if ch in (b"\r", b"\n", b" "):
                         break
                     if ch == b"\x1b":
@@ -702,72 +647,31 @@ def smart_readline(voice: VoiceEngine, attached_ref: dict) -> str:
                 continue
 
             ch = os.read(fd, 1)
+
             if ch == b"\x1b":
-                import select as _sel, subprocess as _sub
-                _r, _, _ = _sel.select([fd], [], [], 0.045)
-                if not _r:
-                    _chk = _sub.run(["pgrep", "-f", "mpv"], capture_output=True, text=True)
-                    if _chk.returncode == 0 and _chk.stdout.strip():
-                        _paused = _ginist_toggle_audio_mute_v10()
-                        _msg = "🔇 Пауза / Мьют (ESC — продолжить, Пробел — стоп)" if _paused else "▶ Воспроизведение продолжено"
-                        sys.stdout.write("\r\033[K\033[38;5;46m" + _msg + "\033[0m\n")
+                seq = b""
+                if select.select([sys.stdin], [], [], 0.04)[0]:
+                    seq = os.read(fd, 4)
+                if not seq:
+                    state = _ginist_ui_toggle_mute()
+                    if state is True:
+                        sys.stdout.write("\r\033[2K\033[33m🔇 Пауза / Мьют (ESC — продолжить)\033[0m\r\n")
                         sys.stdout.flush()
-                        continue
-            # --- GINIST ESC MUTE V5 ---
-            if ch in (b'\x1b', '\x1b'):
-                import select as _sel, socket as _sock, json as _js, signal as _sig, subprocess as _sub
-                _r, _, _ = _sel.select([sys.stdin], [], [], 0.06)
-                if not _r:
-                    _handled_esc = False
-                    _tmp = os.environ.get('TMPDIR', '/data/data/com.termux/files/usr/tmp')
-                    _sock_path = os.path.join(_tmp, 'ginist_mpv.sock')
-                    _mute_flag = os.path.join(_tmp, 'ginist_audio_muted.flag')
-                    _next_m = not os.path.exists(_mute_flag)
-                    try:
-                        if os.path.exists(_sock_path):
-                            _s = _sock.socket(_sock.AF_UNIX, _sock.SOCK_STREAM)
-                            _s.settimeout(0.3)
-                            _s.connect(_sock_path)
-                            _s.sendall((_js.dumps({'command': ['set_property', 'mute', _next_m]}) + '\n').encode())
-                            _s.sendall((_js.dumps({'command': ['set_property', 'pause', _next_m]}) + '\n').encode())
-                            _s.close()
-                            _handled_esc = True
-                    except Exception:
-                        pass
-                    try:
-                        _pids = _sub.check_output(['pgrep', '-f', 'mpv']).decode().split()
-                        if _pids:
-                            for _pid in _pids:
-                                os.kill(int(_pid), _sig.SIGSTOP if _next_m else _sig.SIGCONT)
-                            _handled_esc = True
-                    except Exception:
-                        pass
-                    if _handled_esc:
-                        if _next_m:
-                            open(_mute_flag, 'w').close()
-                            sys.stdout.write('\r\033[K\033[33m🔇 Пауза / Мьют (ESC — продолжить, Пробел — стоп)\033[0m\r\n')
-                        else:
-                            if os.path.exists(_mute_flag): os.remove(_mute_flag)
-                            sys.stdout.write('\r\033[K\033[32m▶ Воспроизведение продолжено\033[0m\r\n')
+                    elif state is False:
+                        sys.stdout.write("\r\033[2K\033[32m▶ Воспроизведение возобновлено\033[0m\r\n")
                         sys.stdout.flush()
-                        continue
+                    else:
+                        voice.stop_audio()
+                        attached_ref["path"] = ""
+                continue
+
             if ch in (b"\r", b"\n"):
                 sys.stdout.write("\r\033[2K")
-                
                 if not buf and not attached_ref.get("path"):
                     termios.tcsetattr(fd, termios.TCSADRAIN, old)
                     spoken = voice.record_and_transcribe()
                     return spoken
                 return "".join(buf).strip()
-
-            if ch == b"\x1b":
-                seq = b""
-                if select.select([sys.stdin], [], [], 0.02)[0]:
-                    seq = os.read(fd, 4)
-                if not seq:
-                    voice.stop_audio()
-                    attached_ref["path"] = ""
-                continue
 
             if ch == b"\x03":
                 raise KeyboardInterrupt
@@ -791,18 +695,10 @@ def smart_readline(voice: VoiceEngine, attached_ref: dict) -> str:
                     buf.pop()
                 continue
 
-            if ch == b"\x1b" and not buf and _ginist_ui_check_audio_playing():
-                # GINIST_UI_AUDIO_HOOK_START
-                _ginist_ui_toggle_mute()
-                continue
-                # GINIST_UI_AUDIO_HOOK_END
-            if ch == b" " and not buf and voice.is_tts_active():
-                voice.stop_audio()
-                continue
-            if ch == b" " and not buf and _ginist_ui_check_audio_playing():
-                _ginist_ui_stop_audio()
-                continue
             if ch == b" " and not buf:
+                if getattr(voice, "is_tts_active", lambda: False)():
+                    voice.stop_audio()
+                    continue
                 now = time.time()
                 if now - last_space_ts < 0.45:
                     last_space_ts = 0.0
@@ -830,8 +726,6 @@ def smart_readline(voice: VoiceEngine, attached_ref: dict) -> str:
 
 
 def watch_interrupt_keys(voice_engine, done_evt: threading.Event):
-    # GINIST_SAFE_WATCH: stdin управляется только в smart_readline
-    return
     if not sys.stdin.isatty():
         return
     fd = sys.stdin.fileno()
