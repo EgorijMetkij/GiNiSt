@@ -560,9 +560,19 @@ class VoiceEngine:
         MUTE_EVENT.set()
         if self._audio_proc and self._audio_proc.poll() is None:
             try:
-                self._audio_proc.terminate()
+                self._audio_proc.kill()
             except Exception:
                 pass
+        for _p in ("play-audio", "aplay", "sox", "play"):
+            if shutil.which(_p):
+                subprocess.run(["pkill", "-9", "-x", _p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def is_tts_active(self) -> bool:
+        if MUTE_EVENT.is_set():
+            return False
+        if self._audio_proc and self._audio_proc.poll() is None:
+            return True
+        return self._tts_lock.locked()
 
     def _clean_for_tts(self, text: str) -> str:
         t = re.sub(r"```.*?```", " блок кода ", text, flags=re.DOTALL)
@@ -786,6 +796,9 @@ def smart_readline(voice: VoiceEngine, attached_ref: dict) -> str:
                 _ginist_ui_toggle_mute()
                 continue
                 # GINIST_UI_AUDIO_HOOK_END
+            if ch == b" " and not buf and voice.is_tts_active():
+                voice.stop_audio()
+                continue
             if ch == b" " and not buf and _ginist_ui_check_audio_playing():
                 _ginist_ui_stop_audio()
                 continue
