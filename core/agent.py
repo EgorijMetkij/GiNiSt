@@ -890,7 +890,7 @@ class GiNiStAgent:
 
             def _do_req():
                 try:
-                    with opener.open(req, timeout=25) as resp:
+                    with opener.open(req, timeout=13) as resp:
                         data = json.loads(resp.read().decode("utf-8"))
                         box["ans"] = data["candidates"][0]["content"]["parts"][0]["text"].strip()
                 # GINIST_400_DIAG_V1
