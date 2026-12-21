@@ -537,6 +537,12 @@ class VoiceEngine:
         except Exception:
             pass
 
+        # Нормализуем градусы, минусы и единицы скорости для чистого произношения Edge TTS
+        clean = re.sub(r"([+-])\s*(\d+(?:[.,]\d+)?)\s*°\s*[СCcC]?", lambda m: ("минус " if m.group(1) == "-" else "плюс ") + m.group(2) + " градусов", clean)
+        clean = re.sub(r"(\d+(?:[.,]\d+)?)\s*°\s*[СCcC]?", r"\1 градусов", clean)
+        clean = clean.replace("м/с", "метров в секунду").replace("°", " градусов ").replace("+", "")
+        clean = re.sub(r"\s+", " ", clean).strip()
+
         MUTE_EVENT.clear()
 
         def _play_file(fpath: str):
@@ -565,20 +571,14 @@ class VoiceEngine:
                 edge_ok = False
                 if not MUTE_EVENT.is_set():
                     try:
+                        import asyncio, edge_tts
                         if os.path.exists(out_mp3):
                             os.remove(out_mp3)
-                        clean_edge = clean.replace("+", "")[:2500]
-                        clean_env = os.environ.copy()
-                        for pk in ("ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY", "all_proxy", "https_proxy", "http_proxy"):
-                            clean_env.pop(pk, None)
-                        res = subprocess.run(
-                            [sys.executable, "-m", "edge_tts", "--voice", voice_name, "--text", clean_edge, "--write-media", out_mp3],
-                            capture_output=True,
-                            text=True,
-                            env=clean_env,
-                            timeout=25,
-                        )
-                        if res.returncode == 0 and os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 256:
+                        async def _gen():
+                            comm = edge_tts.Communicate(clean[:2500], voice_name)
+                            await comm.save(out_mp3)
+                        asyncio.run(_gen())
+                        if os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 256:
                             edge_ok = True
                             if not MUTE_EVENT.is_set():
                                 _play_file(out_mp3)
@@ -588,6 +588,7 @@ class VoiceEngine:
                 if edge_ok or MUTE_EVENT.is_set():
                     return
 
+                # Резервный офлайн Silero только если совсем нет сети
                 if not self.silero_path or not os.path.exists(self.silero_path):
                     return
                 try:
