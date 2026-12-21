@@ -1159,7 +1159,7 @@ class GiNiStAgent:
     def _select_stt_engine(self):
         print("\nВыберите голосовой профиль GiNiSt:")
         print("  [1] Офлайн-режим: GigaAM v2 (STT) + Системный Google TTS (по умолчанию)")
-        print("  [2] Онлайн-режим: Gemini Audio (STT) + Облачный нейро-TTS (нужен VPN)")
+        print("  [2] Онлайн-режим: Gemini Audio (STT) + Gemini 2.5 Flash TTS (нужен VPN)")
         print("  [3] Резервный:    Whisper.cpp (STT) + Системный Google TTS")
         try:
             choice = input("Ваш выбор [1/2/3, Enter = 1]: ").strip().lower()
@@ -1168,7 +1168,7 @@ class GiNiStAgent:
         if choice.startswith("2") or choice in ("online", "gemini"):
             self.voice.stt_engine = "gemini"
             self.voice.tts_mode = "cloud"
-            print("[Профиль]: Онлайн (STT: Gemini Audio | TTS: Edge Neural)")
+            print("[Профиль]: Онлайн (STT: Gemini Audio | TTS: Gemini 2.5 Flash TTS)")
         elif choice.startswith("3") or choice in ("local", "whisper"):
             self.voice.stt_engine = "local"
             self.voice.tts_mode = "android"

@@ -605,54 +605,42 @@ class VoiceEngine:
                 tmp_dir = os.environ.get("TMPDIR", "/data/data/com.termux/files/usr/tmp")
                 os.makedirs(tmp_dir, exist_ok=True)
 
-                # Онлайн-профиль: нативный Gemini TTS (по абзацам) -> Edge TTS -> Android TTS
+                # Онлайн-профиль: чисто нативный Gemini 2.5 Flash TTS (с упреждающей генерацией следующего фрагмента)
                 if mode == "cloud" and not MUTE_EVENT.is_set():
-                    out_wav = os.path.join(tmp_dir, "ginist_gemini_tts.wav")
+                    from concurrent.futures import ThreadPoolExecutor
                     sents = [c.strip() for c in re.split(r"(?<=[.!?])\s+", clean) if c.strip()]
+                    if not sents:
+                        sents = [clean]
                     blocks = []
                     buf = ""
                     for s in sents:
-                        if len(buf) + len(s) < 550:
+                        if len(buf) + len(s) < 280:
                             buf = (buf + " " + s).strip()
                         else:
                             if buf:
                                 blocks.append(buf)
-                            buf = s[:550]
+                            buf = s[:280]
                     if buf:
                         blocks.append(buf)
-                    if not blocks:
-                        blocks = [clean[:550]]
 
                     any_gem_ok = False
-                    for blk in blocks:
-                        if MUTE_EVENT.is_set():
-                            break
-                        if self._synth_gemini_wav(blk, out_wav):
-                            any_gem_ok = True
-                            if not MUTE_EVENT.is_set():
-                                _play_file(out_wav)
-                        else:
-                            any_gem_ok = False
-                            break
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        futures = [
+                            pool.submit(self._synth_gemini_wav, blk, os.path.join(tmp_dir, f"ginist_gem_tts_{idx}.wav"))
+                            for idx, blk in enumerate(blocks)
+                        ]
+                        for idx, fut in enumerate(futures):
+                            if MUTE_EVENT.is_set():
+                                break
+                            wav_p = os.path.join(tmp_dir, f"ginist_gem_tts_{idx}.wav")
+                            if fut.result():
+                                any_gem_ok = True
+                                if not MUTE_EVENT.is_set():
+                                    _play_file(wav_p)
+                            else:
+                                break
                     if any_gem_ok or MUTE_EVENT.is_set():
                         return
-
-                    # Резерв онлайна: Edge Neural TTS
-                    out_mp3 = os.path.join(tmp_dir, "ginist_cloud_tts.mp3")
-                    try:
-                        import asyncio, edge_tts
-                        if os.path.exists(out_mp3):
-                            os.remove(out_mp3)
-                        async def _gen():
-                            comm = edge_tts.Communicate(clean[:2500], getattr(self, "edge_voice", "ru-RU-DmitryNeural"))
-                            await comm.save(out_mp3)
-                        asyncio.run(_gen())
-                        if os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 256:
-                            if not MUTE_EVENT.is_set():
-                                _play_file(out_mp3)
-                            return
-                    except Exception:
-                        pass
 
                 # Офлайн-профиль (или резерв при обрыве сети): системный Android Google TTS
                 if not MUTE_EVENT.is_set() and shutil.which("termux-tts-speak"):
