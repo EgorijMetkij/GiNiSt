@@ -647,31 +647,32 @@ def smart_readline(voice: VoiceEngine, attached_ref: dict) -> str:
                 continue
 
             ch = os.read(fd, 1)
-
             if ch == b"\x1b":
-                seq = b""
-                if select.select([sys.stdin], [], [], 0.04)[0]:
-                    seq = os.read(fd, 4)
-                if not seq:
-                    pg = subprocess.run(["pgrep", "-x", "mpv"], capture_output=True, text=True)
-                    if pg.returncode == 0 and pg.stdout.strip():
-                        tmp_d = os.environ.get("TMPDIR", "/data/data/com.termux/files/usr/tmp")
-                        flag_p = os.path.join(tmp_d, "ginist_mpv_paused.flag")
-                        next_p = not os.path.exists(flag_p)
-                        if next_p:
-                            open(flag_p, "w").close()
-                            subprocess.run(["pkill", "-STOP", "-x", "mpv"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                            sys.stdout.write("\r\033[2K\033[33m🔇 Пауза / Мьют (ESC — продолжить)\033[0m\r\n")
+                import select as _sel, subprocess as _sub
+                _r, _, _ = _sel.select([fd], [], [], 0.045)
+                if not _r:
+                    _mpv = _sub.run(["pgrep", "-x", "mpv"], capture_output=True, text=True)
+                    if _mpv.returncode == 0 and _mpv.stdout.strip():
+                        _tmp = os.environ.get("TMPDIR", "/data/data/com.termux/files/usr/tmp")
+                        _flg = os.path.join(_tmp, "ginist_mpv_paused.flag")
+                        _next_p = not os.path.exists(_flg)
+                        if _next_p:
+                            open(_flg, "w").close()
+                            _sub.run(["pkill", "-STOP", "-x", "mpv"], stdout=_sub.DEVNULL, stderr=_sub.DEVNULL)
+                            _msg = "🔇 Пауза / Мьют (ESC — продолжить)"
                         else:
-                            os.remove(flag_p)
-                            subprocess.run(["pkill", "-CONT", "-x", "mpv"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                            sys.stdout.write("\r\033[2K\033[32m▶ Воспроизведение возобновлено\033[0m\r\n")
+                            os.remove(_flg)
+                            _sub.run(["pkill", "-CONT", "-x", "mpv"], stdout=_sub.DEVNULL, stderr=_sub.DEVNULL)
+                            _msg = "▶ Воспроизведение продолжено"
+                        sys.stdout.write("\r\033[2K\033[38;5;46m" + _msg + "\033[0m\r\n")
                         sys.stdout.flush()
-                    else:
-                        voice.stop_audio()
-                        attached_ref["path"] = ""
-                continue
-
+                        continue
+                    voice.stop_audio()
+                    attached_ref["path"] = ""
+                    continue
+                else:
+                    os.read(fd, 8)
+                    continue
             if ch in (b"\r", b"\n"):
                 sys.stdout.write("\r\033[2K")
                 if not buf and not attached_ref.get("path"):

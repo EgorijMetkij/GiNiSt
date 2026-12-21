@@ -177,7 +177,6 @@ def _ginist_translit_ru(text: str) -> str:
     return "".join(table.get(ch, ch) for ch in text.lower())
 
 def _ginist_direct_audio_play_v9(raw_text):
-    global _SESSION_AUDIO_ACTIVE, _SESSION_AUDIO_PID, _SESSION_AUDIO_PAUSED
     raw_text = _ginist_audio_alias_v9(raw_text)
     if not isinstance(raw_text, str):
         return None
@@ -240,125 +239,44 @@ def _ginist_direct_audio_play_v9(raw_text):
     title = os.path.basename(chosen)
     tmpdir = os.environ.get("TMPDIR", "/data/data/com.termux/files/usr/tmp")
     log_path = os.path.join(tmpdir, "ginist_audio.log")
-    sock_p = _ginist_mpv_sock_path()
 
     mpv_bin = shutil.which("mpv")
     if mpv_bin:
-        for ao in ("opensles", "aaudio", "auto"):
-            try:
-                lf = open(log_path, "w", encoding="utf-8")
-                proc = subprocess.Popen(
-                    [mpv_bin, "--no-video", "--no-terminal", f"--ao={ao}", f"--input-ipc-server={sock_p}", stream_target],
-                    stdin=subprocess.DEVNULL,
-                    stdout=lf,
-                    stderr=lf,
-                )
-                time.sleep(0.45)
-                if proc.poll() is None:
-                    _SESSION_AUDIO_ACTIVE = True
-                    _SESSION_AUDIO_PID = proc.pid
-                    _SESSION_AUDIO_PAUSED = False
-                    return f"▶ Запущено через mpv ({ao}): {title}\n(ESC — пауза/мьют, «стоп» — выключить)"
-            except Exception:
-                pass
+        try:
+            lf = open(log_path, "w")
+            proc = subprocess.Popen(
+                [mpv_bin, "--no-video", "--ao=opensles", stream_target],
+                stdin=subprocess.DEVNULL,
+                stdout=lf,
+                stderr=lf,
+            )
+            time.sleep(0.4)
+            if proc.poll() is None:
+                _ginist_save_audio_state({
+                    "playing": True,
+                    "paused": False,
+                    "backend": "mpv",
+                    "pid": proc.pid,
+                    "title": title,
+                    "target": stream_target
+                })
+                return f"▶ Запущено через mpv: {title}\n(ESC — пауза/мьют, «стоп» — выключить)"
+        except Exception:
+            pass
 
-    return f"Не удалось запустить {title}. Проверьте установку mpv (pkg install mpv)."
-# === GINIST_DIRECT_AUDIO_END ===
+    if shutil.which("termux-media-player"):
+        res = subprocess.run(["termux-media-player", "play", stream_target], capture_output=True, text=True)
+        if res.returncode == 0:
+            _ginist_save_audio_state({
+                "playing": True,
+                "paused": False,
+                "backend": "termux",
+                "title": title,
+                "target": stream_target
+            })
+            return f"▶ Запущено: {title}\n(ESC — пауза/мьют, «стоп» — выключить)"
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-# === GINIST JSON TOOL CALLING (GEMINI NATIVE FUNCTION CALLING) ===
-
-
-
-
-
-
-
-_GINIST_TOOL_DECLARATIONS = [{
-    "functionDeclarations": [
-        {
-            "name": "run_shell",
-            "description": "Выполнить безопасную однострочную команду shell в среде Termux/Android для диагностики, чтения файлов или получения системной информации.",
-            "parameters": {
-                "type": "OBJECT",
-                "properties": {
-                    "command": {
-                        "type": "STRING",
-                        "description": "Однострочная команда bash/sh без интерактивного ввода."
-                    }
-                },
-                "required": ["command"]
-            }
-        },
-        {
-            "name": "scan_directories",
-            "description": "Построить компактное дерево каталогов с подсчетом размеров (КБ, МБ, ГБ) и сохранить карту в постоянную память.",
-            "parameters": {
-                "type": "OBJECT",
-                "properties": {
-                    "root": {
-                        "type": "STRING",
-                        "description": "Корневой путь для сканирования, например ~ или /storage/emulated/0"
-                    },
-                    "max_depth": {
-                        "type": "INTEGER",
-                        "description": "Глубина вложенности от 1 до 3 (по умолчанию 1)"
-                    }
-                }
-            }
-        },
-        {
-            "name": "manage_memory",
-            "description": "Добавить, обновить или удалить факт/правило в постоянной базе знаний агента (MemGPT-подход).",
-            "parameters": {
-                "type": "OBJECT",
-                "properties": {
-                    "action": {
-                        "type": "STRING",
-                        "description": "Действие: set (сохранить/обновить) или delete (удалить)"
-                    },
-                    "key": {
-                        "type": "STRING",
-                        "description": "Уникальный ключ факта на латинице, например cpu_model"
-                    },
-                    "value": {
-                        "type": "STRING",
-                        "description": "Текст факта или правила (обязателен для action=set)"
-                    }
-                },
-                "required": ["action", "key"]
-            }
-        }
-    ]
-}]
-
-
-import re as _re_tts_norm
-
-
-
-_GINIST_LAST_DIR = os.path.expanduser("~")
-
-
-
-
-
-
+    return f"Не удалось запустить {title}. Установите mpv (pkg install mpv)."
 
 def _ginist_exec_json_tool(name, args):
     args = args or {}
@@ -1127,11 +1045,7 @@ class GiNiStAgent:
         if _audio_res is not None:
             return _audio_res
         # GINIST_DIRECT_AUDIO_CALL_END
-        _aud_res_v5 = _ginist_direct_audio_play_v5(text)
-
-        if _aud_res_v5:
-
-            return _aud_res_v5
+        pass
         pass
         pass
         text = _ginist_normalize_audio_query_v1(text)
@@ -1343,6 +1257,7 @@ class GiNiStAgent:
             pass
         finally:
             self.voice.stop_audio()
+            _ginist_stop_audio()
             _ginist_stop_audio()
             _ginist_stop_audio()
             summary = self.mem.finalize_session(self.session_id)
