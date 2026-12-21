@@ -277,6 +277,11 @@ class VoiceEngine:
         time.sleep(0.3)
 
         fd = sys.stdin.fileno()
+        try:
+            self.stop_audio()
+            time.sleep(0.15)
+        except Exception:
+            pass
         old = termios.tcgetattr(fd)
         t0 = time.time()
         cancelled = False
