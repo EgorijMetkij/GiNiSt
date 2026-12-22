@@ -700,28 +700,22 @@ class VoiceEngine:
                             pass
 
                 if not MUTE_EVENT.is_set() and shutil.which("termux-tts-speak"):
-                    chunks = [c.strip() for c in re.split(r"(?<=[.!?])\s+", clean) if c.strip()]
-                    if not chunks:
-                        chunks = [clean]
-                    for part in chunks:
-                        if MUTE_EVENT.is_set():
-                            break
-                        try:
-                            self._audio_proc = subprocess.Popen(
-                                ["termux-tts-speak", "-l", "ru", "-r", "1.1", part[:1200]],
-                                stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL,
-                            )
-                            while self._audio_proc.poll() is None:
-                                if MUTE_EVENT.is_set():
-                                    try:
-                                        self._audio_proc.kill()
-                                    except Exception:
-                                        pass
-                                    break
-                                time.sleep(0.05)
-                        except Exception:
-                            break
+                    try:
+                        self._audio_proc = subprocess.Popen(
+                            ["termux-tts-speak", "-l", "ru", "-r", "1.1", clean[:3500]],
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                        )
+                        while self._audio_proc.poll() is None:
+                            if MUTE_EVENT.is_set():
+                                try:
+                                    self._audio_proc.kill()
+                                except Exception:
+                                    pass
+                                break
+                            time.sleep(0.05)
+                    except Exception:
+                        pass
 
         threading.Thread(target=_worker, daemon=True).start()
 
