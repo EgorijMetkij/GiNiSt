@@ -706,12 +706,12 @@ class VoiceEngine:
                     blocks = []
                     buf = ""
                     for s in sents:
-                        if len(buf) + len(s) < 550:
+                        if len(buf) + len(s) < 420:
                             buf = (buf + " " + s).strip()
                         else:
                             if buf:
                                 blocks.append(buf)
-                            buf = s[:550]
+                            buf = s[:420]
                     if buf:
                         blocks.append(buf)
 
@@ -720,30 +720,20 @@ class VoiceEngine:
                             break
                         try:
                             self._audio_proc = subprocess.Popen(
-                                ["termux-tts-speak", "-l", "ru", "-r", "1.1"],
-                                stdin=subprocess.PIPE,
+                                ["termux-tts-speak", "-l", "ru", "-r", "1.1", part],
                                 stdout=subprocess.DEVNULL,
-                                stderr=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL,
                             )
-                            try:
-                                self._audio_proc.stdin.write(part.encode("utf-8", errors="ignore"))
-                                self._audio_proc.stdin.close()
-                            except Exception:
-                                pass
+                            t_wait = time.time()
                             while self._audio_proc.poll() is None:
-                                if MUTE_EVENT.is_set():
+                                if MUTE_EVENT.is_set() or (time.time() - t_wait > 25.0):
                                     try:
                                         self._audio_proc.kill()
                                     except Exception:
                                         pass
                                     break
                                 time.sleep(0.05)
-                            if self._audio_proc.returncode not in (0, None, -9):
-                                err = (self._audio_proc.stderr.read() or b"").decode("utf-8", "ignore").strip()
-                                if err:
-                                    open(os.path.join(tmp_dir, "ginist_android_tts.log"), "w").write(err)
-                        except Exception as e:
-                            open(os.path.join(tmp_dir, "ginist_android_tts.log"), "w").write(str(e))
+                        except Exception:
                             break
 
         threading.Thread(target=_worker, daemon=True).start()
