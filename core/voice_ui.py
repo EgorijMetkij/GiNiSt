@@ -700,22 +700,51 @@ class VoiceEngine:
                             pass
 
                 if not MUTE_EVENT.is_set() and shutil.which("termux-tts-speak"):
-                    try:
-                        self._audio_proc = subprocess.Popen(
-                            ["termux-tts-speak", "-l", "ru", "-r", "1.1", clean[:3500]],
-                            stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL,
-                        )
-                        while self._audio_proc.poll() is None:
-                            if MUTE_EVENT.is_set():
-                                try:
-                                    self._audio_proc.kill()
-                                except Exception:
-                                    pass
-                                break
-                            time.sleep(0.05)
-                    except Exception:
-                        pass
+                    sents = [c.strip() for c in re.split(r"(?<=[.!?])\s+", clean) if c.strip()]
+                    if not sents:
+                        sents = [clean]
+                    blocks = []
+                    buf = ""
+                    for s in sents:
+                        if len(buf) + len(s) < 550:
+                            buf = (buf + " " + s).strip()
+                        else:
+                            if buf:
+                                blocks.append(buf)
+                            buf = s[:550]
+                    if buf:
+                        blocks.append(buf)
+
+                    for part in blocks:
+                        if MUTE_EVENT.is_set():
+                            break
+                        try:
+                            self._audio_proc = subprocess.Popen(
+                                ["termux-tts-speak", "-l", "ru", "-r", "1.1"],
+                                stdin=subprocess.PIPE,
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.PIPE,
+                            )
+                            try:
+                                self._audio_proc.stdin.write(part.encode("utf-8", errors="ignore"))
+                                self._audio_proc.stdin.close()
+                            except Exception:
+                                pass
+                            while self._audio_proc.poll() is None:
+                                if MUTE_EVENT.is_set():
+                                    try:
+                                        self._audio_proc.kill()
+                                    except Exception:
+                                        pass
+                                    break
+                                time.sleep(0.05)
+                            if self._audio_proc.returncode not in (0, None, -9):
+                                err = (self._audio_proc.stderr.read() or b"").decode("utf-8", "ignore").strip()
+                                if err:
+                                    open(os.path.join(tmp_dir, "ginist_android_tts.log"), "w").write(err)
+                        except Exception as e:
+                            open(os.path.join(tmp_dir, "ginist_android_tts.log"), "w").write(str(e))
+                            break
 
         threading.Thread(target=_worker, daemon=True).start()
 
